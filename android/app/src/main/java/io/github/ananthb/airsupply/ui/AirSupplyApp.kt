@@ -5,8 +5,10 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.os.Build
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,8 +17,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
@@ -58,6 +64,7 @@ import io.github.ananthb.airsupply.data.NightlySyncEntity
 import io.github.ananthb.airsupply.data.ReadingEntity
 import io.github.ananthb.airsupply.data.SettingsStore
 import io.github.ananthb.airsupply.data.SyncMode
+import io.github.ananthb.airsupply.data.TherapyExporter
 import io.github.ananthb.airsupply.sync.AddonBridge
 import io.github.ananthb.airsupply.sync.AirMiniParser
 import io.github.ananthb.airsupply.sync.AllNightService
@@ -137,6 +144,8 @@ fun AirSupplyApp() {
                 0 -> DashboardTab(
                     machine = activeMachine,
                     reading = latestReading,
+                    readings = readings,
+                    syncs = syncs,
                     liveState = liveState,
                     busy = busy,
                     onSyncNow = { machine ->
@@ -161,7 +170,12 @@ fun AirSupplyApp() {
                         }
                     },
                 )
-                1 -> HistoryTab(syncs = syncs)
+                1 -> HistoryTab(
+                    readings = readings,
+                    syncs = syncs,
+                    machines = machines,
+                    onExportError = { statusBanner = it },
+                )
                 2 -> DevicesTab(
                     pairedMachines = machines,
                     busy = busy,
@@ -241,6 +255,8 @@ fun AirSupplyApp() {
 private fun DashboardTab(
     machine: MachineEntity?,
     reading: ReadingEntity?,
+    readings: List<ReadingEntity>,
+    syncs: List<NightlySyncEntity>,
     liveState: AllNightService.LiveState,
     busy: Boolean,
     onSyncNow: (MachineEntity) -> Unit,
@@ -251,57 +267,113 @@ private fun DashboardTab(
         return
     }
 
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(machine.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-            Text(machine.address, style = MaterialTheme.typography.bodySmall)
-            if (reading != null) {
-                Text("Therapy hours: ${reading.therapyHours?.let { "$it h" } ?: "—"}")
-                Text("Mode: ${reading.therapyMode ?: "—"} · Status: ${reading.fgState ?: "—"}")
-                Text("Last used: ${reading.lastUsedIso ?: "—"}")
-            } else {
-                Text("No reading recorded yet.")
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { onSyncNow(machine) }, enabled = !busy) {
-                    Text(if (busy) "Syncing..." else "Sync now")
-                }
-                OutlinedButton(onClick = { onToggleAllNight(machine) }) {
-                    Text(if (liveState.running) "Stop all-night" else "All-night stream")
-                }
-            }
-        }
-    }
-
-    if (liveState.running || liveState.sampleCount > 0) {
-        Spacer(Modifier.height(12.dp))
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    if (liveState.running) "Live stream (${liveState.sampleCount} samples)" else "Last live stream",
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                Text("Inspiratory pressure: ${liveState.pressure?.let { "$it cmH2O" } ?: "—"}")
-                Text("Mask pressure: ${liveState.maskPressure?.let { "$it cmH2O" } ?: "—"}")
-                Text("Leak: ${liveState.leak?.let { "$it L/min" } ?: "—"}")
-                Text("Remaining ramp: ${liveState.remainingRamp?.let { "$it min" } ?: "—"}")
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(machine.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Text(machine.address, style = MaterialTheme.typography.bodySmall)
+                if (reading != null) {
+                    Text("Therapy hours: ${reading.therapyHours?.let { "$it h" } ?: "—"}")
+                    Text("Mode: ${reading.therapyMode ?: "—"} · Status: ${reading.fgState ?: "—"}")
+                    Text("Last used: ${reading.lastUsedIso ?: "—"}")
+                } else {
+                    Text("No reading recorded yet.")
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { onSyncNow(machine) }, enabled = !busy) {
+                        Text(if (busy) "Syncing..." else "Sync now")
+                    }
+                    OutlinedButton(onClick = { onToggleAllNight(machine) }) {
+                        Text(if (liveState.running) "Stop all-night" else "All-night stream")
+                    }
+                }
             }
         }
+
+        if (liveState.running || liveState.sampleCount > 0) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        if (liveState.running) "Live stream (${liveState.sampleCount} samples)" else "Last live stream",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text("Inspiratory pressure: ${liveState.pressure?.let { "$it cmH2O" } ?: "—"}")
+                    Text("Mask pressure: ${liveState.maskPressure?.let { "$it cmH2O" } ?: "—"}")
+                    Text("Leak: ${liveState.leak?.let { "$it L/min" } ?: "—"}")
+                    Text("Remaining ramp: ${liveState.remainingRamp?.let { "$it min" } ?: "—"}")
+                }
+            }
+        }
+
+        if (readings.isNotEmpty() || syncs.isNotEmpty()) {
+            NightlyTrendChart(readings = readings, syncs = syncs)
+        }
+
+        Spacer(Modifier.height(8.dp))
     }
 }
 
 @Composable
-private fun HistoryTab(syncs: List<NightlySyncEntity>) {
-    if (syncs.isEmpty()) {
+private fun HistoryTab(
+    readings: List<ReadingEntity>,
+    syncs: List<NightlySyncEntity>,
+    machines: List<MachineEntity>,
+    onExportError: (String) -> Unit,
+) {
+    if (syncs.isEmpty() && readings.isEmpty()) {
         Text("No nightly data synced yet. Tap Sync now on the Dashboard.")
         return
     }
+    val context = LocalContext.current
     val fmt = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(syncs) { item ->
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(fmt.format(Date(item.syncedAtMillis)), fontWeight = FontWeight.SemiBold)
+    var expandedSyncId by remember { mutableStateOf<Long?>(null) }
+    val machineNamesByAddress = remember(machines) { machines.associate { it.address to it.name } }
+    val compactPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item(key = "trend_chart") {
+            NightlyTrendChart(readings = readings, syncs = syncs)
+        }
+
+        if (syncs.isEmpty()) {
+            item(key = "no_syncs") {
+                Text(
+                    "No nightly sync logs yet. Tap Sync now on the Dashboard.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+
+        items(syncs, key = { it.id }) { item ->
+            val expanded = expandedSyncId == item.id
+            val deviceName = machineNamesByAddress[item.address] ?: "CPAP"
+            val matchingReading = readings.firstOrNull { it.address == item.address }
+
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expandedSyncId = if (expanded) null else item.id },
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(fmt.format(Date(item.syncedAtMillis)), fontWeight = FontWeight.SemiBold)
+                        Icon(
+                            imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = if (expanded) "Collapse waveforms" else "Expand waveforms",
+                        )
+                    }
                     Text("Respiratory events: ${item.respiratoryEvents} · Chunks: ${item.chunkCount}")
                     Text(
                         "Avg leak: ${item.averageLeak?.let { "%.2f L/min".format(it) } ?: "—"} · " +
@@ -309,6 +381,74 @@ private fun HistoryTab(syncs: List<NightlySyncEntity>) {
                     )
                     if (item.included25Hz) {
                         Text("Includes 25 Hz diagnostic waveforms", style = MaterialTheme.typography.bodySmall)
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    val signals = TherapyExporter.extractSignals(item.loggedDataJson)
+                                    val bytes = TherapyExporter.buildEdfPlus(
+                                        deviceName = deviceName,
+                                        syncedAtMillis = item.syncedAtMillis,
+                                        signals = signals,
+                                    )
+                                    TherapyExporter.shareExport(
+                                        context = context,
+                                        filename = TherapyExporter.exportFilename(item.syncedAtMillis, "edf"),
+                                        mimeType = "application/octet-stream",
+                                        bytes = bytes,
+                                    )
+                                }.onFailure { err ->
+                                    onExportError("EDF+ export failed: ${err.message}")
+                                }
+                            },
+                            contentPadding = compactPadding,
+                        ) {
+                            Text("EDF+")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    val signals = TherapyExporter.extractSignals(item.loggedDataJson)
+                                    val csv = TherapyExporter.buildCsv(signals)
+                                    TherapyExporter.shareExportText(
+                                        context = context,
+                                        filename = TherapyExporter.exportFilename(item.syncedAtMillis, "csv"),
+                                        mimeType = "text/csv",
+                                        content = csv,
+                                    )
+                                }.onFailure { err ->
+                                    onExportError("CSV export failed: ${err.message}")
+                                }
+                            },
+                            contentPadding = compactPadding,
+                        ) {
+                            Text("CSV")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    val json = TherapyExporter.buildJson(item, matchingReading)
+                                    TherapyExporter.shareExportText(
+                                        context = context,
+                                        filename = TherapyExporter.exportFilename(item.syncedAtMillis, "json"),
+                                        mimeType = "application/json",
+                                        content = json,
+                                    )
+                                }.onFailure { err ->
+                                    onExportError("JSON export failed: ${err.message}")
+                                }
+                            },
+                            contentPadding = compactPadding,
+                        ) {
+                            Text("JSON")
+                        }
+                    }
+
+                    if (expanded) {
+                        Spacer(Modifier.height(4.dp))
+                        WaveformViewerCard(sync = item)
                     }
                 }
             }

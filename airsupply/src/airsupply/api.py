@@ -64,12 +64,21 @@ def page(raw):
 
 
 def stage(raw, chosen):
-    """Which of the five things the page can be showing.
+    """Which of the stages the page can be showing.
 
     An ordered walk rather than a set of flags: each step is only reachable
     once the one before it is done, and the page has no business offering a
-    PIN box to someone who has not paired yet.
+    PIN box to someone who has not paired yet. A machine receiving data from
+    the Phone Bridge is shown as phone-bridged even without a local adapter.
     """
+    if chosen is not None and not chosen.get("paired"):
+        has_phone_data = bool(
+            chosen.get("phone_uploaded_at")
+            or raw.get("logged_data")
+            or (not raw.get("adapter") and raw.get("reading"))
+        )
+        if has_phone_data:
+            return "phone_bridged"
     if not raw["adapter"]:
         return "no-adapter"
     if chosen is None:

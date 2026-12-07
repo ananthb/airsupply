@@ -18,6 +18,7 @@ STATE = frozenset({
 MACHINE = frozenset({
     "address", "name", "signal", "classic", "serial", "bonded", "paired",
     "connected", "released", "person", "person_id", "missing_person", "last_read",
+    "phone_uploaded_at",
 })
 FOUND = frozenset({"address", "name", "signal", "classic", "serial", "bonded", "candidate"})
 PERSON = frozenset({"id", "entity_id", "name"})
@@ -41,6 +42,7 @@ MACHINE_ROW = {
     "bonded": True, "paired": True, "connected": True, "released": False,
     "person": PERSON_ROW, "person_id": PERSON_ROW["id"],
     "missing_person": False, "last_read": "2026-09-25 20:12:10",
+    "phone_uploaded_at": None,
 }
 RESULTS = {
     "Settings": {"ok": True, "value": {
@@ -117,6 +119,29 @@ class Contract(unittest.TestCase):
         # back to the PIN box because their CPAP is asleep.
         page = api.page(only(bonded=False, signal=None, paired=True))
         self.assertEqual("ready", page["stage"])
+
+    def test_phone_bridged_machine_skips_local_bt_setup_stages(self):
+        # Even without a local Bluetooth adapter, a phone-uploaded machine
+        # shows as phone_bridged rather than no-adapter/pairing/pin.
+        bridged_no_adapter = raw(
+            adapter=None,
+            machines=[{
+                **MACHINE_ROW,
+                "bonded": False,
+                "paired": False,
+                "connected": False,
+                "phone_uploaded_at": "2026-12-07T07:00:00+00:00",
+            }],
+        )
+        self.assertEqual("phone_bridged", api.page(bridged_no_adapter)["stage"])
+
+        bridged_with_adapter = only(
+            bonded=False,
+            paired=False,
+            connected=False,
+            phone_uploaded_at="2026-12-07T07:00:00+00:00",
+        )
+        self.assertEqual("phone_bridged", api.page(bridged_with_adapter)["stage"])
 
 
 class Summary(unittest.TestCase):

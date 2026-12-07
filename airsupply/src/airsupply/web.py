@@ -14,7 +14,7 @@ import pathlib
 
 from aiohttp import web
 
-from . import api, store, views
+from . import api, export, store, views
 from .controller import Busy
 
 log = logging.getLogger("airsupply.web")
@@ -171,6 +171,62 @@ async def history(request):
     )
 
 
+async def export_data(request):
+    """Export logged waveforms and therapy data as EDF+ (OSCAR), CSV, or JSON."""
+    ctl = request.app["ctl"]
+    fmt = (request.query.get("format") or "edf").strip().lower()
+    if fmt not in ("edf", "csv", "json"):
+        return web.json_response(
+            {"error": f"Unsupported export format: {fmt}"},
+            status=400,
+            headers=NO_STORE,
+        )
+
+    address = (request.query.get("address") or ctl.selected or "").strip().upper()
+    machines = ctl.machines()
+    machine = next((m for m in machines if m["address"] == address), None)
+    reading = ctl.readings.get(address) if address else None
+    hist = ctl.history.get(address) if address else None
+    logged = ctl.logged_data.get(address) if address else None
+
+    if not address or (machine is None and reading is None and hist is None and logged is None):
+        return web.json_response(
+            {"error": "No machine selected or found"},
+            status=404,
+            headers=NO_STORE,
+        )
+
+    machine_name = (machine or {}).get("name") or address
+    filename = export.export_filename(machine_name, address, fmt)
+    headers = {
+        **NO_STORE,
+        "Content-Disposition": f'attachment; filename="{filename}"',
+    }
+
+    if fmt == "edf":
+        body = export.build_edf_export(machine_name, logged, reading=reading)
+        return web.Response(
+            body=body,
+            content_type="application/octet-stream",
+            headers=headers,
+        )
+    if fmt == "csv":
+        text = export.build_csv_export(logged)
+        return web.Response(
+            text=text,
+            content_type="text/csv",
+            charset="utf-8",
+            headers=headers,
+        )
+    text = export.build_json_export(machine, reading, hist, logged)
+    return web.Response(
+        text=text,
+        content_type="application/json",
+        charset="utf-8",
+        headers=headers,
+    )
+
+
 async def stream(request):
     """Server-Sent Events stream of live StreamData samples for a machine."""
     ctl = request.app["ctl"]
@@ -189,7 +245,8 @@ async def stream(request):
     try:
         current = ctl.streams.get(address)
         if current and current.get("latest"):
-            data = json.dumps(current["latest"], sort_keys=True)
+            initial = {k: v for k, v in current["latest"].items() if k != "raw"}
+            data = json.dumps(initial, sort_keys=True)
             await response.write(f"event: sample\ndata: {data}\n\n".encode("utf-8"))
 
         while True:
@@ -279,6 +336,7 @@ def make_app(controller):
         web.post("/ui/action/{action}", ui_act),
         web.get("/api/state", state),
         web.get("/api/history", history),
+        web.get("/api/export", export_data),
         web.get("/api/stream", stream),
         web.post("/api/pair-client/start", pair_client_start),
         web.post("/api/pair-client", pair_client),

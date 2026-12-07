@@ -169,11 +169,12 @@ CSS = """
 
   .row-btns { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .row-btns.actions { margin-bottom: 12px; }
-  button {
+  button, a.btn {
     font: inherit; font-size: 14px; padding: 7px 13px; border-radius: 7px; cursor: pointer;
     border: 1px solid var(--rule); background: var(--surface); color: var(--ink);
+    text-decoration: none; display: inline-block;
   }
-  button:hover:not(:disabled) { border-color: var(--muted); }
+  button:hover:not(:disabled), a.btn:hover { border-color: var(--muted); }
   button.go { background: var(--accent); border-color: var(--accent); color: #fff; }
   @media (prefers-color-scheme: dark) { button.go { color: #08120f; } }
   button.plain { border-color: transparent; background: none; color: var(--muted); padding-inline: 6px; }
@@ -380,7 +381,7 @@ def render_body(
 def _dot_class(machine, busy):
     if busy:
         return "dot work"
-    if machine and machine.get("connected"):
+    if machine and (machine.get("connected") or machine.get("phone_uploaded_at")):
         return "dot live"
     if machine and machine.get("paired"):
         return "dot"
@@ -395,6 +396,8 @@ def _status_text(page):
         return "Scanning for Bluetooth devices..."
     if not machine:
         return "No machine selected"
+    if page.get("stage") == "phone_bridged":
+        return "Synced via Phone Bridge"
     if machine.get("connected"):
         return "Connected"
     if machine.get("released"):
@@ -513,6 +516,18 @@ def _render_stage(page, stream=None, tab=None, adding=False):
         return (
             '<section class="card">'
             "<p>No Bluetooth adapter was found on this host.</p>"
+            "</section>"
+        )
+
+    if not adding and stage == "phone_bridged":
+        machine = page.get("machine") or {}
+        uploaded_at = machine.get("phone_uploaded_at") or machine.get("last_read")
+        when = api.instant(uploaded_at) if isinstance(uploaded_at, str) else None
+        when_text = when or uploaded_at or "recently"
+        return (
+            '<section class="card">'
+            '<div class="card-title"><span>Synced via Phone Bridge</span></div>'
+            f'<p class="note">Last upload: {_e(when_text)}</p>'
             "</section>"
         )
 
@@ -685,7 +700,8 @@ def _render_tabs(page, history=None, logged_data=None, tab=None):
         )
 
     if active_tab == "History":
-        panel = _render_history_panel(history, logged_data)
+        addr = (page.get("machine") or {}).get("address")
+        panel = _render_history_panel(history, logged_data, address=addr)
     elif active_tab == "Device":
         panel = _render_device_panel(page)
     else:
@@ -715,18 +731,33 @@ def _render_rows(fields):
     return f'<dl class="rows">{items}</dl>'
 
 
-def _render_history_panel(history, logged_data):
+def _export_url(fmt, address=None):
+    params = {"format": fmt}
+    if address:
+        params["address"] = address
+    return f"api/export?{urlencode(params)}"
+
+
+def _render_history_panel(history, logged_data, address=None):
     if not history and not logged_data:
         return '<p class="note">No nightly history synced yet. Click <strong>Sync history</strong> above.</p>'
 
     parts = []
     if logged_data:
         summary = logged_data.get("summary") or {}
+        synced_at = logged_data.get("at_iso") or logged_data.get("at") or "—"
+        from_iso = logged_data.get("from_iso")
         rows = [
-            {"label": "Synced at", "value": logged_data.get("at") or "—"},
-            {"label": "Chunks received", "value": summary.get("chunk_count", 0)},
-            {"label": "Respiratory events", "value": summary.get("respiratory_events", 0)},
+            {"label": "Synced at", "value": synced_at},
         ]
+        if from_iso:
+            rows.append({"label": "From", "value": from_iso})
+        rows.extend([
+            {"label": "Chunks received", "value": summary.get("chunk_count", 0)},
+            {"label": "Samples", "value": summary.get("sample_count", 0)},
+            {"label": "25 Hz waveforms", "value": "yes" if summary.get("has_25hz") else "no"},
+            {"label": "Respiratory events", "value": summary.get("respiratory_events", 0)},
+        ])
         for ev_name, count in sorted((summary.get("event_counts") or {}).items()):
             rows.append({"label": api.humanise(ev_name), "value": count})
         if "leak_average" in summary:
@@ -739,6 +770,15 @@ def _render_history_panel(history, logged_data):
             rows.append({"label": "Peak pressure", "value": f'{summary["pressure_max"]} cmH2O'})
         parts.append('<div class="subhead">Nightly logged data</div>')
         parts.append(_render_rows(rows))
+
+    parts.append('<div class="subhead">Export</div>')
+    parts.append(
+        '<div class="row-btns" style="margin-top:8px">'
+        f'<a class="btn" href="{_e(_export_url("edf", address))}" download>Export EDF+ (OSCAR)</a>'
+        f'<a class="btn" href="{_e(_export_url("csv", address))}" download>Export CSV</a>'
+        f'<a class="btn" href="{_e(_export_url("json", address))}" download>Export JSON</a>'
+        "</div>"
+    )
 
     if history:
         parts.append('<div class="subhead">Settings history</div>')
