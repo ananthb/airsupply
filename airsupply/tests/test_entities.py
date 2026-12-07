@@ -93,9 +93,26 @@ class Discovery(unittest.TestCase):
 
     def test_every_value_template_reads_a_key_the_state_document_has(self):
         for payload in self.payloads:
+            if "value_template" not in payload:
+                continue
             key = payload["value_template"].strip("{} ").split(".", 1)[1].strip()
             with self.subTest(entity=payload["unique_id"]):
                 self.assertIn(key, self.state)
+
+    def test_buttons_publish_command_topics(self):
+        button_topics = {
+            topic: payload
+            for topic, payload in self.messages
+            if topic.startswith("homeassistant/button/")
+        }
+        self.assertEqual(len(entities.BUTTONS), len(button_topics))
+        for button in entities.BUTTONS:
+            topic = entities.discovery_topic("button", ADDRESS, button["key"])
+            self.assertIn(topic, button_topics)
+            self.assertEqual(
+                entities.command_topic(ADDRESS, button["key"]),
+                button_topics[topic]["command_topic"],
+            )
 
     def test_every_entity_hangs_off_one_device_named_for_its_person(self):
         devices = {json.dumps(p["device"], sort_keys=True) for p in self.payloads}

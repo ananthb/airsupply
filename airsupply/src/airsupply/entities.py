@@ -3,7 +3,7 @@
 Discovery payloads and the state document, built without a broker anywhere in
 sight so that both can be checked against what Home Assistant expects.
 
-This is the one file that knows libairmini's key names. Everywhere else takes
+This is the one file that knows AirMini's key names. Everywhere else takes
 the machine's JSON as it comes and lays it out; an entity cannot, because
 `sensor.ananth_cpap_therapy_hours` has to mean the same thing every night. So
 the paths are written down here, each read defensively: a firmware that stops
@@ -39,6 +39,8 @@ STATUS_TOPIC = "airsupply/status"
 ONLINE = "online"
 OFFLINE = "offline"
 
+COMMAND_WILDCARD = "airsupply/+/command/+"
+
 _NOT_SLUG = re.compile(r"[^a-z0-9]+")
 
 
@@ -57,6 +59,18 @@ def state_topic(address):
 
 def attributes_topic(address):
     return f"airsupply/{node(address)}/attributes"
+
+
+def command_topic(address, key):
+    return f"airsupply/{node(address)}/command/{key}"
+
+
+def parse_command_topic(topic):
+    """Extract (node_id, action_key) from an MQTT command topic, or None."""
+    parts = str(topic).split("/")
+    if len(parts) == 4 and parts[0] == "airsupply" and parts[2] == "command":
+        return parts[1], parts[3]
+    return None
 
 
 def discovery_topic(component, address, key):
@@ -145,6 +159,45 @@ SENSORS = (
         "icon": "mdi:gauge",
     },
     {
+        "key": "respiratory_events",
+        "name": "Respiratory events",
+        "read": "LoggedData",
+        "path": ("respiratory_events",),
+        "kind": "number",
+        "state_class": "measurement",
+        "icon": "mdi:lungs",
+    },
+    {
+        "key": "leak_average",
+        "name": "Average leak",
+        "read": "LoggedData",
+        "path": ("leak_average",),
+        "kind": "number",
+        "unit_of_measurement": "L/min",
+        "state_class": "measurement",
+        "icon": "mdi:weather-windy",
+    },
+    {
+        "key": "live_pressure",
+        "name": "Live pressure",
+        "read": "StreamData",
+        "path": ("live_pressure",),
+        "kind": "number",
+        "unit_of_measurement": "cmH₂O",
+        "state_class": "measurement",
+        "icon": "mdi:gauge",
+    },
+    {
+        "key": "live_leak",
+        "name": "Live leak",
+        "read": "StreamData",
+        "path": ("live_leak",),
+        "kind": "number",
+        "unit_of_measurement": "L/min",
+        "state_class": "measurement",
+        "icon": "mdi:weather-windy",
+    },
+    {
         "key": "last_read",
         "name": "Last read",
         "read": None,
@@ -167,6 +220,51 @@ BINARY_SENSORS = (
         "key": "connected",
         "name": "Connected",
         "device_class": "connectivity",
+        "entity_category": "diagnostic",
+    },
+    {
+        "key": "streaming",
+        "name": "Live streaming",
+        "device_class": "running",
+        "entity_category": "diagnostic",
+        "icon": "mdi:chart-line",
+    },
+)
+
+# Read-only / session-management MQTT action buttons per machine.
+BUTTONS = (
+    {
+        "key": "read_now",
+        "name": "Read now",
+        "icon": "mdi:refresh",
+    },
+    {
+        "key": "connect",
+        "name": "Connect",
+        "icon": "mdi:bluetooth-connect",
+        "entity_category": "diagnostic",
+    },
+    {
+        "key": "disconnect",
+        "name": "Disconnect",
+        "icon": "mdi:bluetooth-off",
+        "entity_category": "diagnostic",
+    },
+    {
+        "key": "sync_history",
+        "name": "Sync history",
+        "icon": "mdi:history",
+    },
+    {
+        "key": "start_stream",
+        "name": "Start live stream",
+        "icon": "mdi:chart-line",
+        "entity_category": "diagnostic",
+    },
+    {
+        "key": "stop_stream",
+        "name": "Stop live stream",
+        "icon": "mdi:stop-circle-outline",
         "entity_category": "diagnostic",
     },
 )
@@ -199,14 +297,8 @@ def device(address, machine_name, person_name, firmware):
 def discovery(address, machine_name, person_name, firmware, version, keys):
     """The discovery messages for one machine: (topic, payload) pairs.
 
-    Only for the entities `keys` says this machine reports. A machine on
-    AutoSet has no set pressure -- that belongs to the CPAP profile -- and
-    announcing one anyway would put a sensor on its device page that reads
-    unknown for as long as it owns the machine.
-
-    `keys` comes from a reading, so an entity appears the first time the
-    machine mentions it: switch to CPAP and the set pressure turns up at the
-    next read.
+    Only for the sensor/binary_sensor entities `keys` says this machine
+    reports, plus the machine's read-only action buttons.
     """
     info = device(address, machine_name, person_name, firmware)
     origin = {"name": "airsupply", "sw_version": version,
@@ -258,6 +350,24 @@ def discovery(address, machine_name, person_name, firmware, version, keys):
                 payload[extra] = sensor[extra]
         out.append((discovery_topic("binary_sensor", address, sensor["key"]), payload))
 
+    for button in BUTTONS:
+        payload = {
+            "name": button["name"],
+            "unique_id": f"airsupply_{node(address)}_{button['key']}",
+            "object_id": f"airsupply_{node(address)}_{button['key']}",
+            "command_topic": command_topic(address, button["key"]),
+            "json_attributes_topic": attributes_topic(address),
+            "availability_topic": STATUS_TOPIC,
+            "payload_available": ONLINE,
+            "payload_not_available": OFFLINE,
+            "device": info,
+            "origin": origin,
+        }
+        for extra in ("icon", "entity_category"):
+            if button.get(extra):
+                payload[extra] = button[extra]
+        out.append((discovery_topic("button", address, button["key"]), payload))
+
     return out
 
 
@@ -284,7 +394,7 @@ def _active_profile(settings):
     return {}
 
 
-def state(results, read_at, connected=None):
+def state(results, read_at, connected=None, logged_summary=None, live_sample=None, streaming=None):
     """The state document every entity for this machine reads from.
 
     One retained message rather than one topic per entity: the reading is
@@ -301,6 +411,8 @@ def state(results, read_at, connected=None):
     sources = {
         "MachineMetrics": ok.get("MachineMetrics") or {},
         "Settings": {**settings, "therapy": _active_profile(settings)},
+        "LoggedData": logged_summary or {},
+        "StreamData": live_sample or {},
         None: {"read_at": read_at},
     }
 
@@ -316,6 +428,8 @@ def state(results, read_at, connected=None):
         out["in_therapy"] = "on" if status.lower() == "therapy" else "off"
     if connected is not None:
         out["connected"] = "on" if connected else "off"
+    if streaming is not None:
+        out["streaming"] = "on" if streaming else "off"
     return out
 
 

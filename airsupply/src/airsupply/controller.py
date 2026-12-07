@@ -20,7 +20,7 @@ import time
 
 from dbus_next import DBusError
 
-from . import hass, mqtt, store
+from . import hass, mqtt, store, therapy
 from .bluez import adapter, agent, spp
 
 log = logging.getLogger("airsupply")
@@ -28,6 +28,10 @@ log = logging.getLogger("airsupply")
 SCAN_SECONDS = 20
 HANDSHAKE_TIMEOUT = 60
 READ_TIMEOUT = 30
+LOGGED_DATA_IDLE_TIMEOUT = 2.0
+LOGGED_DATA_TOTAL_TIMEOUT = 30.0
+STREAM_MQTT_INTERVAL = 1.0
+STREAM_HISTORY_SAMPLES = 200
 LOG_LINES = 300
 
 # The bond, and why it takes this much care. A BR/EDR page reaches a machine
@@ -91,6 +95,34 @@ class Busy(Exception):
     pass
 
 
+class _LoggedCollector:
+    """Collects asynchronous LoggedData notifications for one RPC batch."""
+
+    def __init__(self):
+        self.chunks = []
+        self._activity = asyncio.Event()
+        self._done = asyncio.Event()
+
+    def add(self, payload):
+        self.chunks.append(payload)
+        self._activity.set()
+        if therapy.is_stream_end(payload):
+            self._done.set()
+
+    async def wait(self, idle=LOGGED_DATA_IDLE_TIMEOUT, total=LOGGED_DATA_TOTAL_TIMEOUT):
+        deadline = time.monotonic() + total
+        while not self._done.is_set():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            self._activity.clear()
+            try:
+                await asyncio.wait_for(self._activity.wait(), min(idle, remaining))
+            except asyncio.TimeoutError:
+                break
+        return list(self.chunks)
+
+
 class _PageLog(logging.Handler):
     """Mirror the add-on log into a ring buffer the page can show."""
 
@@ -132,7 +164,12 @@ class Controller:
         self.sessions = {}
         self.released = set()
 
-        self.publisher = mqtt.Publisher(version)
+        self.publisher = mqtt.Publisher(version, on_command=self.handle_mqtt_command)
+        self.logged_data = {}
+        self.history = {}
+        self.streams = {}
+        self._logged_collectors = {}
+        self._stream_listeners = collections.defaultdict(set)
         self.people = []
         self.people_problem = None
         self.log = collections.deque(maxlen=LOG_LINES)
@@ -165,6 +202,8 @@ class Controller:
         self.profile = await spp.register(self.bus)
         await self.refresh(force=True)
 
+        for address in store.machines():
+            self.publisher.register_machine(address)
         self.publisher.start()
         await self.refresh_people()
         self._schedule_task = asyncio.create_task(self._schedule())
@@ -383,9 +422,19 @@ class Controller:
         record = store.machines().get(address) or {}
         person = next((p for p in self.people if p.id == record.get("person_id")), None)
         reading = self.readings.get(address) or {}
-        self.publisher.publish(address, record.get("name") or "", person,
-                               reading.get("results"), reading.get("at_iso"),
-                               address in self.sessions)
+        logged = self.logged_data.get(address) or {}
+        stream = self.streams.get(address) or {}
+        self.publisher.publish(
+            address,
+            record.get("name") or "",
+            person,
+            reading.get("results"),
+            reading.get("at_iso"),
+            address in self.sessions,
+            logged_summary=logged.get("summary"),
+            live_sample=stream.get("latest") if stream.get("active") else None,
+            streaming=bool(stream.get("active")) if address in self.streams else None,
+        )
 
     def _republish(self, address):
 
@@ -487,11 +536,13 @@ class Controller:
         async with held.lock:
             await self._reads(held.session, address)
 
-    def read(self):
-        self._spawn("read", lambda: self._read(self.selected))
+    def read(self, address=None):
+        target = (address or self.selected or "").upper()
+        self._spawn("read", lambda: self._read(target))
 
-    def connect(self):
-        self._spawn("connect", lambda: self._read(self.selected))
+    def connect(self, address=None):
+        target = (address or self.selected or "").upper()
+        self._spawn("connect", lambda: self._read(target))
 
     def disconnect(self, address=None):
         address = (address or self.selected or "").upper()
@@ -499,6 +550,211 @@ class Controller:
             raise RuntimeError("No machine chosen.")
         self.released.add(address)
         self._spawn("disconnect", lambda: self._release(address))
+
+    def sync_history(self, address=None, from_iso=None, signals=None):
+        """Fetch GetHistory and GetLoggedData nightly signals for a machine."""
+        target = (address or self.selected or "").upper()
+        if not target:
+            raise RuntimeError("No machine chosen.")
+        since = from_iso or therapy.TIME_EPOCH
+        sigs = tuple(signals) if signals else therapy.NIGHTLY_SIGNALS
+        self._spawn("history", lambda: self._sync_history(target, since, sigs))
+
+    def start_stream(
+        self,
+        address=None,
+        stream_types=None,
+        sample_interval_ms=therapy.DEFAULT_SAMPLE_INTERVAL_MS,
+        report_interval_ms=therapy.DEFAULT_REPORT_INTERVAL_MS,
+    ):
+        """Start live streaming (StartStream) for a machine."""
+        target = (address or self.selected or "").upper()
+        if not target:
+            raise RuntimeError("No machine chosen.")
+        sigs = tuple(stream_types) if stream_types else therapy.STREAM_SIGNALS
+        s_ms = int(sample_interval_ms or therapy.DEFAULT_SAMPLE_INTERVAL_MS)
+        r_ms = int(report_interval_ms or therapy.DEFAULT_REPORT_INTERVAL_MS)
+        self._spawn("stream", lambda: self._start_stream(target, sigs, s_ms, r_ms))
+
+    def stop_stream(self, address=None):
+        """Stop live stream tracking and notify SSE listeners."""
+        target = (address or self.selected or "").upper()
+        if not target:
+            raise RuntimeError("No machine chosen.")
+        self._stop_stream_state(target)
+        self._publish(target)
+        log.info("Stopped live stream for %s.", target)
+
+    def handle_mqtt_command(self, address, action):
+        """Dispatch a Home Assistant MQTT button command for a machine."""
+        actions = {
+            "read_now": lambda: self.read(address),
+            "connect": lambda: self.connect(address),
+            "disconnect": lambda: self.disconnect(address),
+            "sync_history": lambda: self.sync_history(address),
+            "start_stream": lambda: self.start_stream(address),
+            "stop_stream": lambda: self.stop_stream(address),
+        }
+        fn = actions.get(action)
+        if fn is None:
+            raise ValueError(f"Unknown MQTT command: {action}")
+        log.info("MQTT button %s for %s.", action, address)
+        fn()
+
+    def subscribe_stream(self, address=None):
+        """Register an SSE listener queue for live stream samples."""
+        target = (address or self.selected or "").upper()
+        queue = asyncio.Queue(maxsize=64)
+        self._stream_listeners[target].add(queue)
+        return target, queue
+
+    def unsubscribe_stream(self, address, queue):
+        listeners = self._stream_listeners.get(address)
+        if listeners is not None:
+            listeners.discard(queue)
+            if not listeners:
+                self._stream_listeners.pop(address, None)
+
+    def _stop_stream_state(self, address):
+        st = self.streams.get(address)
+        if st is not None:
+            st["active"] = False
+        for queue in list(self._stream_listeners.get(address, ())):
+            try:
+                queue.put_nowait(None)
+            except asyncio.QueueFull:
+                pass
+
+    def _on_notify(self, address, method, body):
+        """Handle unsolicited device notifications (LoggedData / StreamData)."""
+        if method == "LoggedData":
+            collector = self._logged_collectors.get(address)
+            if collector is not None:
+                collector.add(body)
+            return
+
+        if method == "StreamData":
+            sample = therapy.extract_stream_sample(body)
+            st = self.streams.setdefault(
+                address,
+                {
+                    "active": True,
+                    "started_at": _now_iso(),
+                    "signals": list(therapy.STREAM_SIGNALS),
+                    "latest": {},
+                    "samples": collections.deque(maxlen=STREAM_HISTORY_SAMPLES),
+                    "count": 0,
+                    "_last_mqtt": 0.0,
+                },
+            )
+            st["latest"] = {**st.get("latest", {}), **{k: v for k, v in sample.items() if k != "raw"}}
+            st["samples"].append(sample)
+            st["count"] += 1
+
+            for queue in list(self._stream_listeners.get(address, ())):
+                if queue.full():
+                    try:
+                        queue.get_nowait()
+                    except asyncio.QueueEmpty:
+                        pass
+                try:
+                    queue.put_nowait(sample)
+                except asyncio.QueueFull:
+                    pass
+
+            now = time.monotonic()
+            if now - st["_last_mqtt"] >= STREAM_MQTT_INTERVAL:
+                st["_last_mqtt"] = now
+                self._publish(address)
+
+    async def _sync_history(self, address, from_iso, signals):
+        held = await self._held(address)
+        try:
+            async with held.lock:
+                # 1. GetHistory
+                try:
+                    hist = await asyncio.wait_for(
+                        held.session.get_history(from_iso), READ_TIMEOUT
+                    )
+                    self.history[address] = {
+                        "at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                        "at_iso": _now_iso(),
+                        "from_iso": from_iso,
+                        "ok": True,
+                        "value": hist,
+                    }
+                    log.info("Fetched setting history for %s.", address)
+                except Exception as err:  # noqa: BLE001
+                    self.history[address] = {
+                        "at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                        "at_iso": _now_iso(),
+                        "from_iso": from_iso,
+                        "ok": False,
+                        "error": str(err),
+                    }
+                    log.warning("GetHistory failed for %s: %s", address, err)
+
+                # 2. GetLoggedData in batches of <= MAX_SIGNALS_PER_REQUEST
+                all_chunks = []
+                for batch in therapy.batches(signals):
+                    collector = _LoggedCollector()
+                    self._logged_collectors[address] = collector
+                    try:
+                        await asyncio.wait_for(
+                            held.session.get_logged_data(batch, from_iso), READ_TIMEOUT
+                        )
+                        chunks = await collector.wait(
+                            idle=LOGGED_DATA_IDLE_TIMEOUT,
+                            total=LOGGED_DATA_TOTAL_TIMEOUT,
+                        )
+                        all_chunks.extend(chunks)
+                    finally:
+                        self._logged_collectors.pop(address, None)
+
+                summary = therapy.summarize_logged_data(all_chunks)
+                self.logged_data[address] = {
+                    "at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                    "at_iso": _now_iso(),
+                    "from_iso": from_iso,
+                    "signals": list(signals),
+                    "chunks": all_chunks,
+                    "summary": summary,
+                }
+                log.info(
+                    "Fetched %d logged-data chunks (%d respiratory events) for %s.",
+                    summary["chunk_count"],
+                    summary["respiratory_events"],
+                    address,
+                )
+        except Exception:
+            await self._release(address)
+            raise
+        self._publish(address)
+
+    async def _start_stream(self, address, signals, sample_ms, report_ms):
+        held = await self._held(address)
+        try:
+            async with held.lock:
+                await asyncio.wait_for(
+                    held.session.start_stream(list(signals), sample_ms, report_ms),
+                    READ_TIMEOUT,
+                )
+        except Exception:
+            await self._release(address)
+            raise
+        self.streams[address] = {
+            "active": True,
+            "started_at": _now_iso(),
+            "signals": list(signals),
+            "sample_interval_ms": sample_ms,
+            "report_interval_ms": report_ms,
+            "latest": {},
+            "samples": collections.deque(maxlen=STREAM_HISTORY_SAMPLES),
+            "count": 0,
+            "_last_mqtt": 0.0,
+        }
+        self._publish(address)
+        log.info("Started live stream for %s (%s).", address, ", ".join(signals))
 
     async def _read(self, address):
         if not address:
@@ -529,6 +785,9 @@ class Controller:
             self.publisher.forget(gone)
             store.forget(gone)
             self.readings.pop(gone, None)
+            self.logged_data.pop(gone, None)
+            self.history.pop(gone, None)
+            self.streams.pop(gone, None)
         self.selected = store.selected()
         self.session_state = None
 
@@ -563,7 +822,11 @@ class Controller:
         # libairmini failed to build -- the survey is useful on its own.
         from .airmini import Session
 
-        session = Session(fd, on_lost=lambda err, a=address: self._lost(a, err))
+        session = Session(
+            fd,
+            notify=lambda method, body, a=address: self._on_notify(a, method, body),
+            on_lost=lambda err, a=address: self._lost(a, err),
+        )
         try:
             session.open()
             await self._handshake(session, address, pin)
@@ -612,6 +875,7 @@ class Controller:
         log.info("Released %s.", address)
 
     async def _tidy(self, held):
+        self._stop_stream_state(held.address)
         self.session_state = held.session.state
         held.session.close()
         spp.close(held.fd)
