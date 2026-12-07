@@ -85,7 +85,8 @@ jobs:
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi
 
-      - uses: taiki-e/install-action@cargo-ndk
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
 
       - name: Build Rust UniFFI libraries for Android
         run: |
