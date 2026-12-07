@@ -94,9 +94,6 @@ dependencies {
     // JNA runtime required by UniFFI Kotlin bindings.
     implementation("net.java.dev.jna:jna:5.15.0@aar")
 
-    // Opt-in Home Assistant MQTT Discovery & state publishing.
-    implementation("org.eclipse.paho:org.eclipse.paho.client.mqttv3:1.2.5")
-
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

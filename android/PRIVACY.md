@@ -16,11 +16,11 @@ reporters, advertising SDKs, or cloud accounts.
 - You can delete all stored data at any time by clearing app storage or
   uninstalling the app.
 
-## Optional Home Assistant MQTT bridge
+## Optional Home Assistant add-on sync
 
 - Disabled by default.
-- If you explicitly enable it and enter your own MQTT broker address, AirSupply
-  publishes therapy metrics directly to **your** configured broker only.
+- If you explicitly enable it and enter your own AirSupply add-on URL, AirSupply
+  uploads therapy data directly over HTTP/HTTPS to **your** add-on instance only.
 
 ## Permissions
 
@@ -28,7 +28,7 @@ reporters, advertising SDKs, or cloud accounts.
   locally to your paired CPAP machine over Bluetooth Classic RFCOMM.
 - **Notifications & Connected Device Foreground Service**: used only when you
   explicitly enable All-Night Connected Mode.
-- **Internet**: used only if you enable the optional Home Assistant MQTT bridge.
+- **Internet**: used only if you enable optional sync to your own AirSupply add-on.
 
 ## Contact
 

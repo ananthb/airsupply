@@ -14,7 +14,6 @@ import androidx.core.app.NotificationCompat
 import io.github.ananthb.airsupply.bt.AirMiniTransport
 import io.github.ananthb.airsupply.data.AirSupplyDb
 import io.github.ananthb.airsupply.data.SettingsStore
-import io.github.ananthb.airsupply.ha.HaMqttBridge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -82,14 +81,14 @@ class AllNightService : Service() {
 
             _liveState.value = LiveState(running = true, address = address)
             var lastPublishMs = 0L
-            var parsed: AirMiniParser.ParsedSnapshot? = null
+            var snapshot: AirMiniTransport.MachineSnapshot? = null
 
             runCatching {
                 AirMiniTransport.streamLive(
                     device = device,
                     masterPairKeyHex = machine.masterPairKeyHex,
                     onSnapshot = { snap ->
-                        parsed = AirMiniParser.parseSnapshot(snap.versionJson, snap.settingsJson, snap.metricsJson)
+                        snapshot = snap
                     },
                     onSample = { sample ->
                         val prev = _liveState.value
@@ -104,27 +103,25 @@ class AllNightService : Service() {
                         _liveState.value = next
 
                         val now = System.currentTimeMillis()
-                        if (settings.haMqtt.enabled && now - lastPublishMs >= 5_000L) {
+                        if (settings.addonSync.enabled && now - lastPublishMs >= 5_000L) {
                             lastPublishMs = now
                             runCatching {
-                                HaMqttBridge.publish(
-                                    settings.haMqtt,
-                                    HaMqttBridge.PublishPayload(
+                                AddonBridge.upload(
+                                    settings.addonSync,
+                                    AddonBridge.UploadPayload(
                                         address = machine.address,
-                                        machineName = machine.name,
-                                        personName = settings.haMqtt.personName.ifBlank { null },
-                                        firmware = parsed?.firmware,
-                                        therapyHours = parsed?.therapyHours,
-                                        machineHours = parsed?.machineHours,
-                                        lastUsedIso = parsed?.lastUsedIso,
-                                        status = parsed?.fgState ?: "Therapy",
-                                        mode = parsed?.therapyMode,
-                                        respiratoryEvents = null,
-                                        averageLeak = null,
-                                        livePressure = next.pressure,
-                                        liveLeak = next.leak,
-                                        connected = true,
+                                        name = machine.name,
                                         readAtIso = AirMiniParser.nowIsoUtc(),
+                                        connected = true,
+                                        versionJson = snapshot?.versionJson,
+                                        dateTimeJson = snapshot?.dateTimeJson,
+                                        settingsJson = snapshot?.settingsJson,
+                                        metricsJson = snapshot?.metricsJson,
+                                        livePressure = next.pressure,
+                                        liveMaskPressure = next.maskPressure,
+                                        liveLeak = next.leak,
+                                        remainingRamp = next.remainingRamp,
+                                        streaming = true,
                                     ),
                                 )
                             }

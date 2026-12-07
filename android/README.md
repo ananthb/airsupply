@@ -25,10 +25,12 @@ See [`PRIVACY.md`](PRIVACY.md) for the privacy policy.
     is not recorded.
   - **All-Night Connected Mode (opt-in):** Foreground Service holding RFCOMM
     open overnight for live 50/100 Hz streaming (higher battery use).
-- **Opt-in Home Assistant MQTT Bridge:** disabled by default so the app works
-  100% standalone. When enabled (LAN or Tailscale MQTT broker), publishes the
-  same `airsupply_<mac>_*` Home Assistant MQTT Discovery entities as the
-  AirSupply Home Assistant add-on.
+- **Opt-in Home Assistant add-on sync:** disabled by default so the app works
+  100% standalone. When enabled (your AirSupply add-on URL over LAN or
+  Tailscale, plus optional `AIRSUPPLY_UPLOAD_TOKEN` bearer token), uploads
+  readings, history, logged data, and live stream samples directly to
+  `POST /api/upload` on the add-on — which handles Home Assistant entity
+  discovery, person assignment, and dashboard updates.
 
 ## Building locally
 

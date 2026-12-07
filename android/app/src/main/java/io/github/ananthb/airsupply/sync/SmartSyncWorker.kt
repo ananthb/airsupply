@@ -14,7 +14,6 @@ import io.github.ananthb.airsupply.data.AirSupplyDb
 import io.github.ananthb.airsupply.data.NightlySyncEntity
 import io.github.ananthb.airsupply.data.ReadingEntity
 import io.github.ananthb.airsupply.data.SettingsStore
-import io.github.ananthb.airsupply.ha.HaMqttBridge
 import org.json.JSONArray
 import java.util.concurrent.TimeUnit
 
@@ -98,25 +97,21 @@ class SmartSyncWorker(
                     ),
                 )
 
-                if (settings.haMqtt.enabled) {
-                    HaMqttBridge.publish(
-                        settings.haMqtt,
-                        HaMqttBridge.PublishPayload(
+                if (settings.addonSync.enabled) {
+                    AddonBridge.upload(
+                        settings.addonSync,
+                        AddonBridge.UploadPayload(
                             address = machine.address,
-                            machineName = machine.name,
-                            personName = settings.haMqtt.personName.ifBlank { null },
-                            firmware = parsed.firmware,
-                            therapyHours = parsed.therapyHours,
-                            machineHours = parsed.machineHours,
-                            lastUsedIso = parsed.lastUsedIso,
-                            status = parsed.fgState,
-                            mode = parsed.therapyMode,
-                            respiratoryEvents = synced.respiratoryEvents,
-                            averageLeak = synced.averageLeak,
-                            livePressure = null,
-                            liveLeak = null,
-                            connected = false,
+                            name = machine.name,
                             readAtIso = nowIso,
+                            connected = false,
+                            versionJson = synced.snapshot.versionJson,
+                            dateTimeJson = synced.snapshot.dateTimeJson,
+                            settingsJson = synced.snapshot.settingsJson,
+                            metricsJson = synced.snapshot.metricsJson,
+                            historyJson = synced.historyJson,
+                            loggedChunks = synced.loggedChunks,
+                            fromIso = machine.lastSyncedIso ?: uniffi.airsupply_uniffi.timeEpoch(),
                         ),
                     )
                 }
