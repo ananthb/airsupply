@@ -124,3 +124,42 @@ jobs:
         with:
           files: card/airsupply-card.js
           generate_release_notes: true
+
+  # Publish the Rust `airsupply` crate to crates.io via Trusted Publishing (OIDC)
+  # whenever the workspace version in Cargo.toml is not yet on crates.io.
+  crate:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Check if version is already published
+        id: check
+        run: |
+          ver="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "airsupply") | .version')"
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          if curl -sf -A "airsupply-release-ci" "https://crates.io/api/v1/crates/airsupply/${ver}" >/dev/null; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+            echo "airsupply ${ver} is already on crates.io; skipping publish."
+          else
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run Rust tests
+        if: steps.check.outputs.published == 'false'
+        run: cargo test --workspace --all-features --locked
+
+      - name: Authenticate with crates.io
+        id: auth
+        if: steps.check.outputs.published == 'false'
+        uses: rust-lang/crates-io-auth-action@v1
+
+      - name: Publish airsupply crate
+        if: steps.check.outputs.published == 'false'
+        run: cargo publish -p airsupply --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
