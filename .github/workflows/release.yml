@@ -163,3 +163,101 @@ jobs:
         run: cargo publish -p airsupply --locked
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+
+  # Build the Android APK (direct install / Obtainium) and Play Store AAB on
+  # every v* tag, signed when AIRSUPPLY_KEYSTORE_* secrets are configured, and
+  # attested with Sigstore SLSA build provenance via GitHub Artifact Attestations.
+  android:
+    needs: card
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Build Rust UniFFI libraries for Android (16 KB page aligned)
+        run: |
+          RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" \
+            cargo ndk -t arm64-v8a -t armeabi-v7a -o android/app/src/main/jniLibs build --release -p airsupply-uniffi --locked
+          cargo build -p airsupply-uniffi --locked
+          cargo run -p airsupply-uniffi --bin uniffi-bindgen --locked -- generate \
+            --library target/debug/libairsupply_uniffi.so \
+            --language kotlin \
+            --out-dir android/app/src/main/java
+
+      - name: Derive Android versionCode and versionName from tag
+        id: ver
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          IFS='.' read -r maj min pat _ <<< "${tag%%-*}"
+          maj="${maj:-0}"; min="${min:-0}"; pat="${pat:-0}"
+          code="$((maj * 10000 + min * 100 + pat))"
+          [ "$code" -gt 0 ] || code=1
+          echo "name=$tag" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
+      - name: Decode Android release keystore (if configured)
+        id: sign
+        env:
+          KEYSTORE_B64: ${{ secrets.AIRSUPPLY_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > /tmp/airsupply-release.jks
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "No AIRSUPPLY_KEYSTORE_B64 secret set; building unsigned release artifacts."
+          fi
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+
+      - name: Build Android APK and AAB
+        env:
+          AIRSUPPLY_VERSION_NAME: ${{ steps.ver.outputs.name }}
+          AIRSUPPLY_VERSION_CODE: ${{ steps.ver.outputs.code }}
+          AIRSUPPLY_KEYSTORE_PATH: ${{ steps.sign.outputs.signed == 'true' && '/tmp/airsupply-release.jks' || '' }}
+          AIRSUPPLY_KEYSTORE_PASSWORD: ${{ secrets.AIRSUPPLY_KEYSTORE_PASSWORD }}
+          AIRSUPPLY_KEY_ALIAS: ${{ secrets.AIRSUPPLY_KEY_ALIAS }}
+          AIRSUPPLY_KEY_PASSWORD: ${{ secrets.AIRSUPPLY_KEY_PASSWORD }}
+        run: |
+          gradle -p android testDebugUnitTest assembleRelease bundleRelease
+          mkdir -p release-assets
+          if [ "${{ steps.sign.outputs.signed }}" = "true" ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk "release-assets/airsupply-${GITHUB_REF_NAME}.apk"
+            cp android/app/build/outputs/bundle/release/app-release.aab "release-assets/airsupply-${GITHUB_REF_NAME}.aab"
+          else
+            cp android/app/build/outputs/apk/release/app-release-unsigned.apk "release-assets/airsupply-${GITHUB_REF_NAME}-unsigned.apk"
+            cp android/app/build/outputs/bundle/release/app-release.aab "release-assets/airsupply-${GITHUB_REF_NAME}-unsigned.aab"
+          fi
+          (cd release-assets && sha256sum airsupply-* > SHA256SUMS.txt)
+
+      - name: Attest Android build provenance with Sigstore
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release-assets/*.apk
+            release-assets/*.aab
+
+      - name: Attach Android artifacts to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-assets/*.apk
+            release-assets/*.aab
+            release-assets/SHA256SUMS.txt

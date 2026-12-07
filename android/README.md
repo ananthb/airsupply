@@ -49,6 +49,26 @@ cargo run -p airsupply-uniffi --bin uniffi-bindgen -- generate \
 gradle -p android testDebugUnitTest assembleDebug bundleRelease
 ```
 
-For signed Play Store `.aab` builds, set `AIRSUPPLY_KEYSTORE_PATH`,
-`AIRSUPPLY_KEYSTORE_PASSWORD`, `AIRSUPPLY_KEY_ALIAS`, and
-`AIRSUPPLY_KEY_PASSWORD` before running `gradle -p android bundleRelease`.
+For signed Play Store `.aab` and direct-install `.apk` builds, generate a
+release keystore once and store it safely:
+
+```sh
+keytool -genkeypair -v -keystore airsupply-release.jks -alias airsupply \
+  -keyalg RSA -keysize 4096 -validity 10000
+base64 -w0 airsupply-release.jks
+```
+
+Set `AIRSUPPLY_KEYSTORE_PATH`, `AIRSUPPLY_KEYSTORE_PASSWORD`,
+`AIRSUPPLY_KEY_ALIAS`, and `AIRSUPPLY_KEY_PASSWORD` locally, or add
+`AIRSUPPLY_KEYSTORE_B64`, `AIRSUPPLY_KEYSTORE_PASSWORD`, `AIRSUPPLY_KEY_ALIAS`,
+and `AIRSUPPLY_KEY_PASSWORD` as GitHub repository secrets so `release.yml`
+signs and publishes `.apk` and `.aab` assets on every `v*` tag.
+
+## Verifying public builds (Sigstore)
+
+Every released `.apk` and `.aab` includes a GitHub Artifact Attestation signed
+via Sigstore (Fulcio + Rekor):
+
+```sh
+gh attestation verify airsupply-vX.Y.Z.apk --repo ananthb/airsupply
+```
