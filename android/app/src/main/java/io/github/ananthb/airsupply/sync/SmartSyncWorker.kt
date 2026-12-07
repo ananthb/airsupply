@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit
 /**
  * Battery-friendly Smart Sync worker.
  *
- * Connects to paired AirMini devices on a periodic schedule, pulls incremental
+ * Connects to paired CPAP devices on a periodic schedule, pulls incremental
  * `GetLoggedData` + `GetHistory` + `Settings`/`MachineMetrics`, persists them
  * locally in Room, optionally publishes to Home Assistant over MQTT, and
  * immediately disconnects so the machine's single RFCOMM slot stays free.

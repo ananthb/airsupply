@@ -21,7 +21,7 @@ enum class SyncMode {
     SMART_SYNC,
 
     /**
-     * Opt-in Foreground Service holding RFCOMM open overnight like ResMed's app.
+     * Opt-in Foreground Service holding RFCOMM open overnight.
      * Records live 50/100 Hz StartStream data and real-time in_therapy state,
      * at higher battery cost.
      */

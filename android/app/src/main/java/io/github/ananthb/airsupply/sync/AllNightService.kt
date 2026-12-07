@@ -27,7 +27,7 @@ import kotlinx.coroutines.launch
 /**
  * Opt-in All-Night Connected Mode foreground service.
  *
- * Holds the Bluetooth Classic RFCOMM link open overnight (like ResMed's app),
+ * Holds the Bluetooth Classic RFCOMM link open overnight,
  * streams 50 Hz/100 Hz live StartStream metrics into [liveState], and
  * throttle-publishes live pressure/leak to Home Assistant if MQTT is enabled.
  */
@@ -65,7 +65,7 @@ class AllNightService : Service() {
             return START_NOT_STICKY
         }
 
-        startForeground(NOTIFICATION_ID, buildNotification("Connected to AirMini ($address)"))
+        startForeground(NOTIFICATION_ID, buildNotification("Connected to CPAP ($address)"))
         streamJob?.cancel()
         streamJob = scope.launch {
             val db = AirSupplyDb.get(applicationContext)
@@ -152,7 +152,7 @@ class AllNightService : Service() {
             nm.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL_ID,
-                    "AirMini Live Connection",
+                    "CPAP Live Connection",
                     NotificationManager.IMPORTANCE_LOW,
                 ),
             )

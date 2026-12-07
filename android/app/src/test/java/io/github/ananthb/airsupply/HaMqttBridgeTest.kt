@@ -18,7 +18,7 @@ class HaMqttBridgeTest {
         val addr = "28:68:47:18:C2:78"
         val payload = HaMqttBridge.PublishPayload(
             address = addr,
-            machineName = "AirMini",
+            machineName = "Travel CPAP",
             personName = "Ananth",
             firmware = "SW03900.01.4.0.3.50927",
             therapyHours = 719.35,

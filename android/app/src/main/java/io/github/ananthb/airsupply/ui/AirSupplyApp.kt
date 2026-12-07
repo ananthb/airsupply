@@ -173,7 +173,7 @@ fun AirSupplyApp() {
                                 db.machines().upsert(
                                     MachineEntity(
                                         address = device.address,
-                                        name = device.name ?: "AirMini",
+                                        name = device.name ?: "Travel CPAP",
                                         masterPairKeyHex = res.masterPairKeyHex,
                                     ),
                                 )
@@ -224,7 +224,7 @@ private fun DashboardTab(
     onToggleAllNight: (MachineEntity) -> Unit,
 ) {
     if (machine == null) {
-        Text("No AirMini paired yet. Open the Devices tab to pair your machine.")
+        Text("No CPAP paired yet. Open the Devices tab to pair your machine.")
         return
     }
 
@@ -311,7 +311,7 @@ private fun DevicesTab(
     pairingTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { pairingTarget = null },
-            title = { Text("Enter AirMini PIN") },
+            title = { Text("Enter device PIN") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Enter the 4-digit PIN printed on the back of ${target.name ?: target.address}.")
@@ -343,7 +343,7 @@ private fun DevicesTab(
     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Text(
-                "Bonded Bluetooth Classic devices (bond your AirMini in Android Bluetooth settings first, then tap Pair here for SRP-6a).",
+                "Bonded Bluetooth Classic devices (bond your CPAP in Android Bluetooth settings first, then tap Pair here for SRP-6a).",
                 style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -470,6 +470,20 @@ private fun SettingsTab(
                     ) {
                         Text("Save Home Assistant settings")
                     }
+                }
+            }
+        }
+
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("About & disclaimer", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "AirSupply is an independent, unofficial, read-only open-source companion app for personal CPAP therapy data viewing and local export. " +
+                            "It is not a medical device and is not intended to diagnose, treat, cure, or prevent any medical condition. " +
+                            "All data stays locally on your phone unless you enable the optional Home Assistant MQTT bridge.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
             }
         }

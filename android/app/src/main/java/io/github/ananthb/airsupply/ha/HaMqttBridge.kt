@@ -69,15 +69,15 @@ object HaMqttBridge {
     fun buildDiscoveryMessages(p: PublishPayload, state: JSONObject): List<Pair<String, String>> {
         val node = nodeId(p.address)
         val devName = if (!p.personName.isNullOrBlank()) {
-            "${p.machineName.ifBlank { "AirMini" }} (${p.personName})"
+            "${p.machineName.ifBlank { "Travel CPAP" }} (${p.personName})"
         } else {
-            p.machineName.ifBlank { "AirMini" }
+            p.machineName.ifBlank { "Travel CPAP" }
         }
         val device = JSONObject()
             .put("identifiers", JSONArray().put("airsupply_$node"))
             .put("name", devName)
-            .put("manufacturer", "ResMed")
-            .put("model", "AirMini")
+            .put("manufacturer", "AirSupply")
+            .put("model", "Travel CPAP")
             .put("connections", JSONArray().put(JSONArray().put("mac").put(p.address.lowercase())))
         if (!p.firmware.isNullOrBlank()) device.put("sw_version", p.firmware)
 
