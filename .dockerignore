@@ -1,6 +1,7 @@
 .git
 .github
 target
+android
 card
 docs
 airsupply/web/node_modules

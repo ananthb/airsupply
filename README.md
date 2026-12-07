@@ -47,6 +47,8 @@ Options: `nights` (14), `goal` (4), `title`, `only_owner`. With
 |---|---|
 | `crates/airsupply/` | pure-Rust protocol library (`airsupply` crate, **MIT**) |
 | `crates/airsupply-ffi/` | C ABI `cdylib` (`libairsupply.so`, **MIT**) used by the Python add-on |
+| `crates/airsupply-uniffi/` | UniFFI mobile bindings (**MIT**) used by the Android app |
+| `android/` | Kotlin + Jetpack Compose Android app (**GPL-3.0-only**) |
 | `airsupply/` | the Home Assistant add-on image (**GPL-3.0-only**) |
 | `card/` | the Lovelace card (**GPL-3.0-only**) |
 | `docs/protocol.md` | the transport, and what is known versus assumed |

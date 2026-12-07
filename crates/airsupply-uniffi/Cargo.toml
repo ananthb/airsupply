@@ -1,0 +1,24 @@
+[package]
+name = "airsupply-uniffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+description = "UniFFI mobile bindings (Kotlin/Swift) for the airsupply crate"
+
+[lib]
+name = "airsupply_uniffi"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+
+[dependencies]
+airsupply = { path = "../airsupply" }
+serde_json = "1"
+thiserror = "2"
+uniffi = { version = "0.28", features = ["cli"] }

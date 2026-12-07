@@ -70,3 +70,40 @@ jobs:
             BUILD_FROM=ghcr.io/home-assistant/amd64-base:3.21
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - uses: taiki-e/install-action@cargo-ndk
+
+      - name: Build Rust UniFFI libraries for Android
+        run: |
+          cargo ndk -t arm64-v8a -t armeabi-v7a -o android/app/src/main/jniLibs build --release -p airsupply-uniffi --locked
+          cargo build -p airsupply-uniffi --locked
+          cargo run -p airsupply-uniffi --bin uniffi-bindgen --locked -- generate \
+            --library target/debug/libairsupply_uniffi.so \
+            --language kotlin \
+            --out-dir android/app/src/main/java
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+
+      - name: Run Android unit tests and build debug APK
+        run: gradle -p android testDebugUnitTest assembleDebug
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: airsupply-android-debug
+          path: android/app/build/outputs/apk/debug/*.apk
