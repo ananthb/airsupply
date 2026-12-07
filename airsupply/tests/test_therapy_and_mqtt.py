@@ -49,10 +49,39 @@ class TestTherapyHelpers(unittest.TestCase):
         ]
         summary = therapy.summarize_logged_data(chunks)
         self.assertEqual(3, summary["chunk_count"])
+        self.assertFalse(summary["has_25hz"])
         self.assertEqual(3, summary["respiratory_events"])
         self.assertEqual({"Hypopnea": 2, "ObstructiveApnea": 1}, summary["event_counts"])
         self.assertEqual(4.0, summary["leak_average"])
         self.assertEqual(6.0, summary["leak_max"])
+        self.assertEqual(9.0, summary["pressure_average"])
+        self.assertEqual(10.0, summary["pressure_max"])
+
+    def test_summarize_logged_data_detects_25hz_and_keeps_pressures_distinct(self):
+        chunks = [
+            {
+                "params": {
+                    "dataId": "TherapyOneMinutePeriodic-InspiratoryPressure",
+                    "samples": [8.0, 10.0],
+                }
+            },
+            {
+                "params": {
+                    "dataId": "Diagnostic25HzPeriodic-BlowerPressure",
+                    "samples": [15.0, 17.0, 19.0],
+                }
+            },
+            {
+                "params": {
+                    "dataId": "Diagnostic25HzPeriodic-BlowerFlow",
+                    "samples": [0.1, 0.2, 0.3],
+                }
+            },
+        ]
+        summary = therapy.summarize_logged_data(chunks)
+        self.assertTrue(summary["has_25hz"])
+        self.assertEqual(8, summary["sample_count"])
+        # 1-minute InspiratoryPressure stays distinct from 25 Hz BlowerPressure.
         self.assertEqual(9.0, summary["pressure_average"])
         self.assertEqual(10.0, summary["pressure_max"])
 
@@ -89,18 +118,32 @@ class TestMqttButtonsAndSensors(unittest.TestCase):
             RESULTS,
             READ_AT,
             connected=True,
-            logged_summary={"respiratory_events": 4, "leak_average": 3.2},
+            logged_summary={
+                "respiratory_events": 4,
+                "leak_average": 3.2,
+                "leak_max": 7.8,
+                "pressure_average": 9.1,
+                "pressure_max": 12.4,
+            },
             live_sample={"live_pressure": 9.4, "live_leak": 2.1},
             streaming=True,
         )
         self.assertEqual(4, st["respiratory_events"])
         self.assertEqual(3.2, st["leak_average"])
+        self.assertEqual(7.8, st["leak_max"])
+        self.assertEqual(9.1, st["pressure_average"])
+        self.assertEqual(12.4, st["pressure_peak"])
+        # Settings MaxPressure stays intact and is not overwritten by LoggedData.
+        self.assertEqual(20.0, st["pressure_max"])
         self.assertEqual(9.4, st["live_pressure"])
         self.assertEqual(2.1, st["live_leak"])
         self.assertEqual("on", st["streaming"])
 
         msgs = dict(entities.discovery(ADDRESS, "AirMini", None, None, "0.7.0", set(st)))
         self.assertIn(entities.discovery_topic("sensor", ADDRESS, "respiratory_events"), msgs)
+        self.assertIn(entities.discovery_topic("sensor", ADDRESS, "leak_max"), msgs)
+        self.assertIn(entities.discovery_topic("sensor", ADDRESS, "pressure_average"), msgs)
+        self.assertIn(entities.discovery_topic("sensor", ADDRESS, "pressure_peak"), msgs)
         self.assertIn(entities.discovery_topic("sensor", ADDRESS, "live_pressure"), msgs)
         self.assertIn(entities.discovery_topic("binary_sensor", ADDRESS, "streaming"), msgs)
 

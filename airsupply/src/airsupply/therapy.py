@@ -84,14 +84,19 @@ def summarize_logged_data(chunks):
     """
     event_counts = {}
     leaks = []
-    pressures = []
+    pressures_1m = []
+    pressures_25hz = []
     sample_count = 0
+    has_25hz = False
 
     for chunk in chunks or ():
         if not isinstance(chunk, dict):
             continue
         params = chunk.get("params") if isinstance(chunk.get("params"), dict) else chunk
         data_id = str(params.get("dataId") or params.get("signal") or "")
+
+        if "Diagnostic25HzPeriodic" in data_id:
+            has_25hz = True
 
         # Collect nested items if present, otherwise inspect params itself.
         items = None
@@ -117,9 +122,15 @@ def summarize_logged_data(chunks):
             sample_count += len(nums)
             continue
 
+        if "BlowerPressure" in data_id:
+            nums = _numbers(items if items is not None else params.get("value"))
+            pressures_25hz.extend(nums)
+            sample_count += len(nums)
+            continue
+
         if "Pressure" in data_id:
             nums = _numbers(items if items is not None else params.get("value"))
-            pressures.extend(nums)
+            pressures_1m.extend(nums)
             sample_count += len(nums)
             continue
 
@@ -129,12 +140,14 @@ def summarize_logged_data(chunks):
     out = {
         "chunk_count": len(chunks or ()),
         "sample_count": sample_count,
+        "has_25hz": has_25hz,
         "respiratory_events": sum(event_counts.values()),
         "event_counts": event_counts,
     }
     if leaks:
         out["leak_average"] = round(sum(leaks) / len(leaks), 2)
         out["leak_max"] = round(max(leaks), 2)
+    pressures = pressures_1m or pressures_25hz
     if pressures:
         out["pressure_average"] = round(sum(pressures) / len(pressures), 2)
         out["pressure_max"] = round(max(pressures), 2)

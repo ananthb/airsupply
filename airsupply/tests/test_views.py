@@ -37,8 +37,12 @@ class TestViews(unittest.TestCase):
         page = api.page(raw())
         logged = {
             "at": "2026-12-07 07:00:00",
+            "at_iso": "2026-12-07T07:00:00+00:00",
+            "from_iso": "2026-12-07T01:00:00Z",
             "summary": {
                 "chunk_count": 4,
+                "sample_count": 250,
+                "has_25hz": True,
                 "respiratory_events": 3,
                 "event_counts": {"Hypopnea": 2, "ObstructiveApnea": 1},
                 "leak_average": 3.5,
@@ -51,10 +55,39 @@ class TestViews(unittest.TestCase):
         }
         html = views.render_body(page, history=hist, logged_data=logged, tab="History")
         self.assertIn("Nightly logged data", html)
+        self.assertIn("2026-12-07T07:00:00+00:00", html)
+        self.assertIn("2026-12-07T01:00:00Z", html)
+        self.assertIn("250", html)
+        self.assertIn("25 Hz waveforms", html)
         self.assertIn("Respiratory events", html)
         self.assertIn("3.5 L/min", html)
         self.assertIn("12.0 cmH2O", html)
         self.assertIn("Settings history", html)
+        self.assertIn("Export EDF+ (OSCAR)", html)
+        self.assertIn("Export CSV", html)
+        self.assertIn("Export JSON", html)
+        self.assertIn('href="api/export?format=edf', html)
+        self.assertIsNone(re.search(r'(?:href|src|hx-get|hx-post)="/', html))
+
+    def test_phone_bridged_stage_renders_banner_without_bt_warnings(self):
+        from test_api import MACHINE_ROW
+        bridged = raw(
+            adapter=None,
+            machines=[{
+                **MACHINE_ROW,
+                "bonded": False,
+                "paired": False,
+                "connected": False,
+                "phone_uploaded_at": "2026-12-07T07:00:00+00:00",
+            }],
+        )
+        page = api.page(bridged)
+        self.assertEqual("phone_bridged", page["stage"])
+        html = views.render_body(page)
+        self.assertIn("Synced via Phone Bridge", html)
+        self.assertIn("Last upload:", html)
+        self.assertNotIn("No Bluetooth adapter", html)
+        self.assertNotIn("Put the AirMini in Bluetooth pairing mode", html)
 
     def test_live_stream_card_renders_metrics_and_sse_hook(self):
         page = api.page(raw())

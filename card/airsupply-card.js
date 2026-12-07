@@ -38,6 +38,7 @@ class AirsupplyCard extends HTMLElement {
       nights: NIGHTS,
       goal: GOAL_HOURS,
       only_owner: false,
+      show_actions: true,
       ...config,
     };
     this._nights = null;
@@ -143,14 +144,59 @@ class AirsupplyCard extends HTMLElement {
 
   /* --- the machine's other entities ------------------------------------- */
 
-  _sibling(suffix) {
+  _stem() {
     const id = this._config.entity;
-    const stem = id.slice(id.indexOf(".") + 1).replace(/_therapy_hours$/, "");
+    return id.slice(id.indexOf(".") + 1).replace(/_therapy_hours$/, "");
+  }
+
+  _sibling(suffix) {
+    const stem = this._stem();
     for (const domain of ["sensor", "binary_sensor"]) {
-      const found = this._hass.states[`${domain}.${stem}_${suffix}`];
+      const found = this._hass?.states?.[`${domain}.${stem}_${suffix}`];
       if (found) return found;
     }
     return null;
+  }
+
+  _button(suffix) {
+    const entityId = `button.${this._stem()}_${suffix}`;
+    return this._hass?.states?.[entityId] ? entityId : null;
+  }
+
+  _liveStats() {
+    const therapy = this._sibling("in_therapy");
+    if (therapy?.state !== "on") return null;
+    const pressure = numericState(this._sibling("live_pressure"));
+    if (pressure === null) return null;
+    const leak = numericState(this._sibling("live_leak"));
+    return { pressure, leak };
+  }
+
+  _nightlyStats() {
+    const items = [];
+    const events = numericState(this._sibling("respiratory_events"));
+    if (events !== null) {
+      items.push({ key: "respiratory_events", label: "Events", value: formatCount(events) });
+    }
+    const leak = numericState(this._sibling("leak_average"));
+    if (leak !== null) {
+      items.push({ key: "leak_average", label: "Avg leak", value: `${leak.toFixed(1)} L/min` });
+    }
+    const pressure = numericState(this._sibling("pressure_average"));
+    if (pressure !== null) {
+      items.push({ key: "pressure_average", label: "Avg press", value: `${pressure.toFixed(1)} cmH₂O` });
+    }
+    return items;
+  }
+
+  _actions() {
+    if (this._config?.show_actions === false) return [];
+    const out = [];
+    const readNow = this._button("read_now");
+    if (readNow) out.push({ entityId: readNow, label: "Read now" });
+    const syncHistory = this._button("sync_history");
+    if (syncHistory) out.push({ entityId: syncHistory, label: "Sync history" });
+    return out;
   }
 
   _title() {
@@ -179,8 +225,18 @@ class AirsupplyCard extends HTMLElement {
     wrap.innerHTML = [
       this._head(),
       this._problem ? `<p class="problem">${escape(this._problem)}</p>` : this._chart(),
+      this._stats(),
       this._foot(),
     ].join("");
+
+    for (const btn of wrap.querySelectorAll("button.action")) {
+      btn.addEventListener("click", () => {
+        const entityId = btn.dataset.entity;
+        if (entityId) {
+          this._hass.callService("button", "press", { entity_id: entityId });
+        }
+      });
+    }
   }
 
   _head() {
@@ -199,9 +255,18 @@ class AirsupplyCard extends HTMLElement {
           ? "Idle"
           : "Disconnected";
 
+    const liveStats = this._liveStats();
+    const liveText = liveStats
+      ? `Live ${liveStats.pressure.toFixed(1)} cmH₂O${liveStats.leak !== null ? ` · ${liveStats.leak.toFixed(1)} L/min` : ""}`
+      : "";
+    const livePill = liveText ? `<span class="live-pill">${escape(liveText)}</span>` : "";
+
     return `<header>
       <h2>${escape(this._title())}</h2>
-      <span class="state"><i class="lamp ${lamp}"></i>${escape(words)}</span>
+      <div class="meta">
+        ${livePill}
+        <span class="state"><i class="lamp ${lamp}"></i>${escape(words)}</span>
+      </div>
     </header>`;
   }
 
@@ -244,20 +309,47 @@ class AirsupplyCard extends HTMLElement {
     <div class="scale">${nights.map((n, i) => tick(n, i, nights.length)).join("")}</div>`;
   }
 
+  _stats() {
+    const items = this._nightlyStats();
+    if (!items.length) return "";
+    return `<div class="stats">${items
+      .map((item) => `<span class="stat">${escape(item.label)}: <strong>${escape(item.value)}</strong></span>`)
+      .join("")}</div>`;
+  }
+
   _foot() {
     const nights = this._nights;
-    if (!nights) return "";
-    const goal = this._config.goal;
-    const met = nights.filter((n) => n.hours + 0.0001 >= goal).length;
-    const last = nights[nights.length - 1];
-    const used = this._sibling("last_used");
+    const actions = this._actions();
+    if (!nights && !actions.length) return "";
 
-    return `<footer>
-      <span class="big">${clock(last.hours)}</span>
-      <span class="since">${last.hours > 0 ? "last night" : "nothing last night"}</span>
-      <span class="tally">${met} of ${nights.length} nights over ${goal} h</span>
-      ${used && used.state !== "unknown" ? `<span class="tally">last used ${escape(shortDate(used.state))}</span>` : ""}
-    </footer>`;
+    const parts = [];
+    if (nights) {
+      const goal = this._config.goal;
+      const met = nights.filter((n) => n.hours + 0.0001 >= goal).length;
+      const last = nights[nights.length - 1];
+      const used = this._sibling("last_used");
+      parts.push(
+        `<span class="big">${clock(last.hours)}</span>`,
+        `<span class="since">${last.hours > 0 ? "last night" : "nothing last night"}</span>`,
+        `<span class="tally">${met} of ${nights.length} nights over ${goal} h</span>`,
+        used && used.state !== "unknown"
+          ? `<span class="tally">last used ${escape(shortDate(used.state))}</span>`
+          : "",
+      );
+    }
+
+    if (actions.length) {
+      parts.push(
+        `<div class="actions">${actions
+          .map(
+            (a) =>
+              `<button type="button" class="action" data-entity="${escape(a.entityId)}">${escape(a.label)}</button>`,
+          )
+          .join("")}</div>`,
+      );
+    }
+
+    return `<footer>${parts.join("")}</footer>`;
   }
 }
 
@@ -300,6 +392,18 @@ function clock(hours) {
   return minutes ? `${whole} h ${minutes} m` : `${whole} h`;
 }
 
+function numericState(entity) {
+  if (!entity || entity.state === undefined || entity.state === null) return null;
+  const raw = String(entity.state).trim();
+  if (!raw) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+}
+
+function formatCount(value) {
+  return Number.isInteger(value) ? String(value) : value.toFixed(1);
+}
+
 function escape(text) {
   return String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 }
@@ -310,6 +414,12 @@ const STYLE = `
   header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
   h2 { margin: 0; font-size: 16px; font-weight: 500; color: var(--primary-text-color);
        overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .meta { display: inline-flex; align-items: center; gap: 8px; flex: none; flex-wrap: wrap; justify-content: flex-end; }
+  .live-pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px;
+               font-size: 11.5px; font-variant-numeric: tabular-nums;
+               color: var(--success-color, var(--primary-color));
+               border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.25));
+               background: color-mix(in srgb, var(--success-color, var(--primary-color)) 12%, transparent); }
   .state { display: inline-flex; align-items: center; gap: 6px; flex: none;
            font-size: 13px; color: var(--secondary-text-color); }
   .lamp { width: 7px; height: 7px; border-radius: 50%; background: var(--disabled-text-color, #999); }
@@ -328,10 +438,20 @@ const STYLE = `
   .scale { display: flex; margin-top: 2px; }
   .scale span { flex: 1; text-align: center; font-size: 11px; color: var(--secondary-text-color); }
 
+  .stats { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px;
+           color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
+  .stat strong { font-weight: 500; color: var(--primary-text-color); }
+
   footer { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
   .big { font-size: 24px; font-weight: 500; color: var(--primary-text-color); font-variant-numeric: tabular-nums; }
   .since, .tally { font-size: 12.5px; color: var(--secondary-text-color); }
   .tally { margin-left: auto; }
+  .actions { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; margin-top: 4px; }
+  .action { appearance: none; border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.3));
+            background: transparent; color: var(--primary-text-color); border-radius: 6px;
+            padding: 4px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+  .action:hover { background: var(--secondary-background-color, rgba(127, 127, 127, 0.1)); }
+  .action:active { opacity: 0.7; }
   .problem { margin: 0; font-size: 13px; color: var(--error-color, var(--secondary-text-color)); }
 `;
 

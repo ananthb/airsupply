@@ -170,6 +170,7 @@ class Controller:
         self.logged_data = {}
         self.history = {}
         self.streams = {}
+        self.phone_uploads = {}
         self._logged_collectors = {}
         self._stream_listeners = collections.defaultdict(set)
         self._client_pair_code = None
@@ -284,6 +285,7 @@ class Controller:
             "people": [person.to_json() for person in self.people],
             "people_problem": self.people_problem,
             "reading": self.readings.get(self.selected),
+            "logged_data": self.logged_data.get(self.selected),
             "publishing": {
                 "configured": mqtt.configured(),
                 "connected": self.publisher.connected,
@@ -322,6 +324,7 @@ class Controller:
                 "person_id": record["person_id"],
                 "missing_person": bool(record["person_id"] and not person),
                 "last_read": reading["at"] if reading else None,
+                "phone_uploaded_at": self.phone_uploads.get(address),
             })
         return out
 
@@ -456,6 +459,7 @@ class Controller:
 
         at_iso = str(payload.get("read_at") or _now_iso())
         at_local = time.strftime("%Y-%m-%d %H:%M:%S")
+        self.phone_uploads[address] = at_iso
 
         results = payload.get("results")
         if isinstance(results, dict) and results:
@@ -475,7 +479,7 @@ class Controller:
             }
 
         chunks = payload.get("logged_chunks")
-        if isinstance(chunks, list):
+        if isinstance(chunks, list) and chunks:
             summary = therapy.summarize_logged_data(chunks)
             self.logged_data[address] = {
                 "at": at_local,
@@ -489,6 +493,7 @@ class Controller:
         live_sample = payload.get("live_sample")
         streaming = payload.get("streaming")
         if isinstance(live_sample, dict) or streaming is not None:
+            was_active = bool(self.streams.get(address, {}).get("active"))
             st = self.streams.setdefault(
                 address,
                 {
@@ -503,8 +508,15 @@ class Controller:
             )
             if streaming is not None:
                 st["active"] = bool(streaming)
+                if was_active and not st["active"]:
+                    for queue in list(self._stream_listeners.get(address, ())):
+                        try:
+                            queue.put_nowait(None)
+                        except asyncio.QueueFull:
+                            pass
             if isinstance(live_sample, dict):
-                st["latest"] = {**st.get("latest", {}), **live_sample}
+                clean_sample = {k: v for k, v in live_sample.items() if k != "raw"}
+                st["latest"] = {**st.get("latest", {}), **clean_sample}
                 st["samples"].append(live_sample)
                 st["count"] += 1
                 for queue in list(self._stream_listeners.get(address, ())):
@@ -925,6 +937,7 @@ class Controller:
             self.logged_data.pop(gone, None)
             self.history.pop(gone, None)
             self.streams.pop(gone, None)
+            self.phone_uploads.pop(gone, None)
         self.selected = store.selected()
         self.session_state = None
 
