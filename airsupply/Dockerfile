@@ -12,16 +12,16 @@ ARG BUILD_FROM=ghcr.io/home-assistant/amd64-base:3.21
 # ---------------------------------------------------------------------------
 # Stage 1: build libairsupply.so (pure-Rust protocol library + C ABI cdylib).
 # ---------------------------------------------------------------------------
-FROM ${BUILD_FROM} AS libairsupply
+FROM rust:1-alpine AS libairsupply
 
-RUN apk add --no-cache build-base cargo rust
+RUN apk add --no-cache musl-dev
 
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates/ ./crates/
 
-RUN cargo test --all-features --locked \
-    && cargo build -p airsupply-ffi --release --locked \
+RUN RUSTFLAGS="-C target-feature=-crt-static" cargo test --all-features --locked \
+    && RUSTFLAGS="-C target-feature=-crt-static" cargo build -p airsupply-ffi --release --locked \
     && install -D /src/target/release/libairsupply.so /out/usr/lib/libairsupply.so
 
 # ---------------------------------------------------------------------------

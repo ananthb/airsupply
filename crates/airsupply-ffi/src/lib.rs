@@ -3,6 +3,8 @@
 //! Designed for `ctypes` / C callers (such as the AirSupply Home Assistant add-on)
 //! with zero OpenSSL or external runtime dependencies.
 
+#![allow(clippy::missing_safety_doc)]
+
 use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::ptr;
