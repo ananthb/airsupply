@@ -6,8 +6,10 @@ an absolute `/api/state` would escape the ingress prefix and 404.
 """
 
 import asyncio
+import hmac
 import json
 import logging
+import os
 import pathlib
 
 from aiohttp import web
@@ -196,6 +198,23 @@ async def stream(request):
     return response
 
 
+async def upload(request):
+    """Receive readings, history, logged data, or live samples from the mobile app."""
+    expected = os.environ.get("AIRSUPPLY_UPLOAD_TOKEN") or ""
+    if expected:
+        auth = request.headers.get("Authorization", "")
+        token = auth[7:].strip() if auth.startswith("Bearer ") else ""
+        if not hmac.compare_digest(token, expected):
+            return web.json_response({"error": "unauthorized"}, status=401, headers=NO_STORE)
+
+    body = await _read_body(request)
+    try:
+        result = request.app["ctl"].ingest_upload(body)
+    except ValueError as err:
+        return web.json_response({"error": str(err)}, status=400, headers=NO_STORE)
+    return web.json_response(result, status=200, headers=NO_STORE)
+
+
 async def act(request):
     ctl = request.app["ctl"]
     action = ACTIONS.get(request.match_info["action"])
@@ -230,6 +249,7 @@ def make_app(controller):
         web.get("/api/state", state),
         web.get("/api/history", history),
         web.get("/api/stream", stream),
+        web.post("/api/upload", upload),
         web.post("/api/{action}", act),
         web.static("/assets", ASSETS),
     ])

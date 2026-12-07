@@ -49,15 +49,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.ananthb.airsupply.bt.AirMiniTransport
+import io.github.ananthb.airsupply.data.AddonSyncConfig
 import io.github.ananthb.airsupply.data.AirSupplyDb
 import io.github.ananthb.airsupply.data.AppSettings
-import io.github.ananthb.airsupply.data.HaMqttConfig
 import io.github.ananthb.airsupply.data.MachineEntity
 import io.github.ananthb.airsupply.data.NightlySyncEntity
 import io.github.ananthb.airsupply.data.ReadingEntity
 import io.github.ananthb.airsupply.data.SettingsStore
 import io.github.ananthb.airsupply.data.SyncMode
-import io.github.ananthb.airsupply.ha.HaMqttBridge
+import io.github.ananthb.airsupply.sync.AddonBridge
 import io.github.ananthb.airsupply.sync.AirMiniParser
 import io.github.ananthb.airsupply.sync.AllNightService
 import io.github.ananthb.airsupply.sync.SmartSyncWorker
@@ -173,7 +173,7 @@ fun AirSupplyApp() {
                                 db.machines().upsert(
                                     MachineEntity(
                                         address = device.address,
-                                        name = device.name ?: "AirMini",
+                                        name = device.name ?: "Travel CPAP",
                                         masterPairKeyHex = res.masterPairKeyHex,
                                     ),
                                 )
@@ -202,10 +202,10 @@ fun AirSupplyApp() {
                     onInclude25HzChange = { enabled ->
                         scope.launch { settingsStore.setInclude25Hz(enabled) }
                     },
-                    onSaveHaConfig = { cfg ->
+                    onSaveAddonConfig = { cfg ->
                         scope.launch {
-                            settingsStore.updateHaMqtt(cfg)
-                            statusBanner = if (cfg.enabled) "Home Assistant MQTT bridge enabled." else "Home Assistant MQTT bridge disabled."
+                            settingsStore.updateAddonSync(cfg)
+                            statusBanner = if (cfg.enabled) "AirSupply add-on sync enabled." else "AirSupply add-on sync disabled."
                         }
                     },
                 )
@@ -224,7 +224,7 @@ private fun DashboardTab(
     onToggleAllNight: (MachineEntity) -> Unit,
 ) {
     if (machine == null) {
-        Text("No AirMini paired yet. Open the Devices tab to pair your machine.")
+        Text("No CPAP paired yet. Open the Devices tab to pair your machine.")
         return
     }
 
@@ -311,7 +311,7 @@ private fun DevicesTab(
     pairingTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { pairingTarget = null },
-            title = { Text("Enter AirMini PIN") },
+            title = { Text("Enter device PIN") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Enter the 4-digit PIN printed on the back of ${target.name ?: target.address}.")
@@ -343,7 +343,7 @@ private fun DevicesTab(
     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Text(
-                "Bonded Bluetooth Classic devices (bond your AirMini in Android Bluetooth settings first, then tap Pair here for SRP-6a).",
+                "Bonded Bluetooth Classic devices (bond your CPAP in Android Bluetooth settings first, then tap Pair here for SRP-6a).",
                 style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -376,14 +376,11 @@ private fun SettingsTab(
     settings: AppSettings,
     onSyncModeChange: (SyncMode) -> Unit,
     onInclude25HzChange: (Boolean) -> Unit,
-    onSaveHaConfig: (HaMqttConfig) -> Unit,
+    onSaveAddonConfig: (AddonSyncConfig) -> Unit,
 ) {
-    var haEnabled by remember(settings.haMqtt.enabled) { mutableStateOf(settings.haMqtt.enabled) }
-    var host by remember(settings.haMqtt.host) { mutableStateOf(settings.haMqtt.host) }
-    var port by remember(settings.haMqtt.port) { mutableStateOf(settings.haMqtt.port.toString()) }
-    var user by remember(settings.haMqtt.username) { mutableStateOf(settings.haMqtt.username) }
-    var pass by remember(settings.haMqtt.password) { mutableStateOf(settings.haMqtt.password) }
-    var person by remember(settings.haMqtt.personName) { mutableStateOf(settings.haMqtt.personName) }
+    var addonEnabled by remember(settings.addonSync.enabled) { mutableStateOf(settings.addonSync.enabled) }
+    var baseUrl by remember(settings.addonSync.baseUrl) { mutableStateOf(settings.addonSync.baseUrl) }
+    var bearerToken by remember(settings.addonSync.bearerToken) { mutableStateOf(settings.addonSync.bearerToken) }
 
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -439,37 +436,57 @@ private fun SettingsTab(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Home Assistant MQTT Bridge (opt-in)", style = MaterialTheme.typography.titleMedium)
+                            Text("Home Assistant add-on sync (opt-in)", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "Off by default. When enabled, publishes the same HA Discovery entities as the AirSupply add-on.",
+                                "Off by default. When enabled, uploads readings directly over HTTP to your AirSupply add-on (LAN or Tailscale).",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
-                        Switch(checked = haEnabled, onCheckedChange = { haEnabled = it })
+                        Switch(checked = addonEnabled, onCheckedChange = { addonEnabled = it })
                     }
-                    if (haEnabled) {
-                        OutlinedTextField(value = host, onValueChange = { host = it }, label = { Text("MQTT Broker Host (LAN or Tailscale)") }, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = port, onValueChange = { port = it }, label = { Text("Port") }, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = user, onValueChange = { user = it }, label = { Text("Username") }, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = pass, onValueChange = { pass = it }, label = { Text("Password") }, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = person, onValueChange = { person = it }, label = { Text("Person name (optional)") }, modifier = Modifier.fillMaxWidth())
+                    if (addonEnabled) {
+                        OutlinedTextField(
+                            value = baseUrl,
+                            onValueChange = { baseUrl = it },
+                            label = { Text("Add-on URL (e.g. http://homeassistant.local:8099)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = bearerToken,
+                            onValueChange = { bearerToken = it },
+                            label = { Text("Upload token (optional)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                     Button(
                         onClick = {
-                            onSaveHaConfig(
-                                HaMqttConfig(
-                                    enabled = haEnabled,
-                                    host = host,
-                                    port = port.toIntOrNull() ?: 1883,
-                                    username = user,
-                                    password = pass,
-                                    personName = person,
+                            onSaveAddonConfig(
+                                AddonSyncConfig(
+                                    enabled = addonEnabled,
+                                    baseUrl = baseUrl,
+                                    bearerToken = bearerToken,
                                 ),
                             )
                         },
                     ) {
-                        Text("Save Home Assistant settings")
+                        Text("Save add-on settings")
                     }
+                }
+            }
+        }
+
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("About & disclaimer", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "AirSupply is an independent, unofficial, read-only open-source companion app for personal CPAP therapy data viewing and local export. " +
+                            "It is not a medical device and is not intended to diagnose, treat, cure, or prevent any medical condition. " +
+                            "All data stays locally on your phone unless you enable optional sync to your own AirSupply add-on.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
             }
         }
@@ -531,25 +548,21 @@ private suspend fun syncMachineNow(
     )
     db.machines().upsert(machine.copy(lastSyncedIso = nowIso, lastReadAtMillis = nowMs))
 
-    if (settings.haMqtt.enabled) {
-        HaMqttBridge.publish(
-            settings.haMqtt,
-            HaMqttBridge.PublishPayload(
+    if (settings.addonSync.enabled) {
+        AddonBridge.upload(
+            settings.addonSync,
+            AddonBridge.UploadPayload(
                 address = machine.address,
-                machineName = machine.name,
-                personName = settings.haMqtt.personName.ifBlank { null },
-                firmware = parsed.firmware,
-                therapyHours = parsed.therapyHours,
-                machineHours = parsed.machineHours,
-                lastUsedIso = parsed.lastUsedIso,
-                status = parsed.fgState,
-                mode = parsed.therapyMode,
-                respiratoryEvents = synced.respiratoryEvents,
-                averageLeak = synced.averageLeak,
-                livePressure = null,
-                liveLeak = null,
-                connected = false,
+                name = machine.name,
                 readAtIso = nowIso,
+                connected = false,
+                versionJson = synced.snapshot.versionJson,
+                dateTimeJson = synced.snapshot.dateTimeJson,
+                settingsJson = synced.snapshot.settingsJson,
+                metricsJson = synced.snapshot.metricsJson,
+                historyJson = synced.historyJson,
+                loggedChunks = synced.loggedChunks,
+                fromIso = machine.lastSyncedIso ?: uniffi.airsupply_uniffi.timeEpoch(),
             ),
         )
     }

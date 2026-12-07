@@ -21,27 +21,28 @@ enum class SyncMode {
     SMART_SYNC,
 
     /**
-     * Opt-in Foreground Service holding RFCOMM open overnight like ResMed's app.
+     * Opt-in Foreground Service holding RFCOMM open overnight.
      * Records live 50/100 Hz StartStream data and real-time in_therapy state,
      * at higher battery cost.
      */
     ALL_NIGHT_CONNECTED,
 }
 
-data class HaMqttConfig(
+/**
+ * Opt-in direct HTTP upload to an AirSupply Home Assistant add-on instance
+ * over LAN or Tailscale (e.g. `http://homeassistant.local:8099`).
+ */
+data class AddonSyncConfig(
     val enabled: Boolean = false,
-    val host: String = "",
-    val port: Int = 1883,
-    val username: String = "",
-    val password: String = "",
-    val personName: String = "",
+    val baseUrl: String = "",
+    val bearerToken: String = "",
 )
 
 data class AppSettings(
     val syncMode: SyncMode = SyncMode.SMART_SYNC,
     val include25HzWaveforms: Boolean = true,
     val smartSyncIntervalHours: Int = 6,
-    val haMqtt: HaMqttConfig = HaMqttConfig(),
+    val addonSync: AddonSyncConfig = AddonSyncConfig(),
 )
 
 class SettingsStore(private val context: Context) {
@@ -49,12 +50,9 @@ class SettingsStore(private val context: Context) {
         val SYNC_MODE = stringPreferencesKey("sync_mode")
         val INCLUDE_25HZ = booleanPreferencesKey("include_25hz")
         val SYNC_INTERVAL_HOURS = intPreferencesKey("sync_interval_hours")
-        val HA_ENABLED = booleanPreferencesKey("ha_enabled")
-        val HA_HOST = stringPreferencesKey("ha_host")
-        val HA_PORT = intPreferencesKey("ha_port")
-        val HA_USER = stringPreferencesKey("ha_user")
-        val HA_PASS = stringPreferencesKey("ha_pass")
-        val HA_PERSON = stringPreferencesKey("ha_person")
+        val ADDON_ENABLED = booleanPreferencesKey("addon_enabled")
+        val ADDON_URL = stringPreferencesKey("addon_url")
+        val ADDON_TOKEN = stringPreferencesKey("addon_token")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -65,13 +63,10 @@ class SettingsStore(private val context: Context) {
             syncMode = mode,
             include25HzWaveforms = prefs[Keys.INCLUDE_25HZ] ?: true,
             smartSyncIntervalHours = prefs[Keys.SYNC_INTERVAL_HOURS] ?: 6,
-            haMqtt = HaMqttConfig(
-                enabled = prefs[Keys.HA_ENABLED] ?: false,
-                host = prefs[Keys.HA_HOST] ?: "",
-                port = prefs[Keys.HA_PORT] ?: 1883,
-                username = prefs[Keys.HA_USER] ?: "",
-                password = prefs[Keys.HA_PASS] ?: "",
-                personName = prefs[Keys.HA_PERSON] ?: "",
+            addonSync = AddonSyncConfig(
+                enabled = prefs[Keys.ADDON_ENABLED] ?: false,
+                baseUrl = prefs[Keys.ADDON_URL] ?: "",
+                bearerToken = prefs[Keys.ADDON_TOKEN] ?: "",
             ),
         )
     }
@@ -86,14 +81,11 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { it[Keys.INCLUDE_25HZ] = enabled }
     }
 
-    suspend fun updateHaMqtt(config: HaMqttConfig) {
+    suspend fun updateAddonSync(config: AddonSyncConfig) {
         context.dataStore.edit {
-            it[Keys.HA_ENABLED] = config.enabled
-            it[Keys.HA_HOST] = config.host.trim()
-            it[Keys.HA_PORT] = config.port
-            it[Keys.HA_USER] = config.username
-            it[Keys.HA_PASS] = config.password
-            it[Keys.HA_PERSON] = config.personName.trim()
+            it[Keys.ADDON_ENABLED] = config.enabled
+            it[Keys.ADDON_URL] = config.baseUrl.trim().trimEnd('/')
+            it[Keys.ADDON_TOKEN] = config.bearerToken.trim()
         }
     }
 }

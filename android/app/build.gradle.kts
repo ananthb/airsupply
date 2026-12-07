@@ -18,9 +18,27 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        val keystorePath = System.getenv("AIRSUPPLY_KEYSTORE_PATH")
+        if (!keystorePath.isNullOrBlank()) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("AIRSUPPLY_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("AIRSUPPLY_KEY_ALIAS")
+                keyPassword = System.getenv("AIRSUPPLY_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            signingConfigs.findByName("release")?.let { signingConfig = it }
         }
     }
 
@@ -75,9 +93,6 @@ dependencies {
 
     // JNA runtime required by UniFFI Kotlin bindings.
     implementation("net.java.dev.jna:jna:5.15.0@aar")
-
-    // Opt-in Home Assistant MQTT Discovery & state publishing.
-    implementation("org.eclipse.paho:org.eclipse.paho.client.mqttv3:1.2.5")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

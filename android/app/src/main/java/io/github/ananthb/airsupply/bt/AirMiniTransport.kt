@@ -76,7 +76,7 @@ object AirMiniTransport {
             withTimeout(60_000L) {
                 while (true) {
                     val n = sock.inputStream.read(buf)
-                    if (n <= 0) throw IOException("AirMini closed connection during pairing")
+                    if (n <= 0) throw IOException("Device closed connection during pairing")
                     val res = session.feed(buf.copyOf(n))
                     if (res.txBytes.isNotEmpty()) {
                         sock.outputStream.write(res.txBytes)
@@ -175,7 +175,7 @@ object AirMiniTransport {
         withTimeout(60_000L) {
             while (true) {
                 val n = sock.inputStream.read(buf)
-                if (n <= 0) throw IOException("AirMini closed connection during reconnect")
+                if (n <= 0) throw IOException("Device closed connection during reconnect")
                 val res = session.feed(buf.copyOf(n))
                 if (res.txBytes.isNotEmpty()) {
                     sock.outputStream.write(res.txBytes)

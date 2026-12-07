@@ -418,23 +418,102 @@ class Controller:
         store.assign(address, person_id)
         self._republish(address)
 
-    def _publish(self, address):
+    def _publish(self, address, connected=None):
         record = store.machines().get(address) or {}
         person = next((p for p in self.people if p.id == record.get("person_id")), None)
         reading = self.readings.get(address) or {}
         logged = self.logged_data.get(address) or {}
         stream = self.streams.get(address) or {}
+        is_connected = (address in self.sessions) if connected is None else bool(connected)
         self.publisher.publish(
             address,
             record.get("name") or "",
             person,
             reading.get("results"),
             reading.get("at_iso"),
-            address in self.sessions,
+            is_connected,
             logged_summary=logged.get("summary"),
             live_sample=stream.get("latest") if stream.get("active") else None,
             streaming=bool(stream.get("active")) if address in self.streams else None,
         )
+
+    def ingest_upload(self, payload):
+        """Ingest readings/history/logged data uploaded over HTTP by a remote bridge (e.g. Android app)."""
+        if not isinstance(payload, dict):
+            raise ValueError("Upload body must be a JSON object.")
+        address = str(payload.get("address") or "").strip().upper()
+        if not address:
+            raise ValueError("Upload requires a Bluetooth address.")
+
+        name = str(payload.get("name") or "").strip()
+        store.add(address, name)
+        if not self.selected:
+            store.select(address)
+            self.selected = address
+
+        at_iso = str(payload.get("read_at") or _now_iso())
+        at_local = time.strftime("%Y-%m-%d %H:%M:%S")
+
+        results = payload.get("results")
+        if isinstance(results, dict) and results:
+            self.readings[address] = {
+                "results": results,
+                "at": at_local,
+                "at_iso": at_iso,
+            }
+
+        if "history" in payload and payload["history"] is not None:
+            self.history[address] = {
+                "at": at_local,
+                "at_iso": at_iso,
+                "from_iso": str(payload.get("from_iso") or therapy.TIME_EPOCH),
+                "ok": True,
+                "value": payload["history"],
+            }
+
+        chunks = payload.get("logged_chunks")
+        if isinstance(chunks, list):
+            summary = therapy.summarize_logged_data(chunks)
+            self.logged_data[address] = {
+                "at": at_local,
+                "at_iso": at_iso,
+                "from_iso": str(payload.get("from_iso") or therapy.TIME_EPOCH),
+                "signals": list(payload.get("signals") or therapy.NIGHTLY_SIGNALS),
+                "chunks": chunks,
+                "summary": summary,
+            }
+
+        live_sample = payload.get("live_sample")
+        streaming = payload.get("streaming")
+        if isinstance(live_sample, dict) or streaming is not None:
+            st = self.streams.setdefault(
+                address,
+                {
+                    "active": bool(streaming),
+                    "started_at": at_iso,
+                    "signals": list(therapy.STREAM_SIGNALS),
+                    "latest": {},
+                    "samples": collections.deque(maxlen=STREAM_HISTORY_SAMPLES),
+                    "count": 0,
+                    "_last_mqtt": 0.0,
+                },
+            )
+            if streaming is not None:
+                st["active"] = bool(streaming)
+            if isinstance(live_sample, dict):
+                st["latest"] = {**st.get("latest", {}), **live_sample}
+                st["samples"].append(live_sample)
+                st["count"] += 1
+                for queue in list(self._stream_listeners.get(address, ())):
+                    try:
+                        queue.put_nowait(live_sample)
+                    except asyncio.QueueFull:
+                        pass
+
+        connected = payload.get("connected")
+        self._publish(address, connected=connected if isinstance(connected, bool) else None)
+        log.info("Ingested remote upload for %s.", address)
+        return {"ok": True, "address": address}
 
     def _republish(self, address):
 

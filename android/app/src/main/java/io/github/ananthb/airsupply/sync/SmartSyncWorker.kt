@@ -14,14 +14,13 @@ import io.github.ananthb.airsupply.data.AirSupplyDb
 import io.github.ananthb.airsupply.data.NightlySyncEntity
 import io.github.ananthb.airsupply.data.ReadingEntity
 import io.github.ananthb.airsupply.data.SettingsStore
-import io.github.ananthb.airsupply.ha.HaMqttBridge
 import org.json.JSONArray
 import java.util.concurrent.TimeUnit
 
 /**
  * Battery-friendly Smart Sync worker.
  *
- * Connects to paired AirMini devices on a periodic schedule, pulls incremental
+ * Connects to paired CPAP devices on a periodic schedule, pulls incremental
  * `GetLoggedData` + `GetHistory` + `Settings`/`MachineMetrics`, persists them
  * locally in Room, optionally publishes to Home Assistant over MQTT, and
  * immediately disconnects so the machine's single RFCOMM slot stays free.
@@ -98,25 +97,21 @@ class SmartSyncWorker(
                     ),
                 )
 
-                if (settings.haMqtt.enabled) {
-                    HaMqttBridge.publish(
-                        settings.haMqtt,
-                        HaMqttBridge.PublishPayload(
+                if (settings.addonSync.enabled) {
+                    AddonBridge.upload(
+                        settings.addonSync,
+                        AddonBridge.UploadPayload(
                             address = machine.address,
-                            machineName = machine.name,
-                            personName = settings.haMqtt.personName.ifBlank { null },
-                            firmware = parsed.firmware,
-                            therapyHours = parsed.therapyHours,
-                            machineHours = parsed.machineHours,
-                            lastUsedIso = parsed.lastUsedIso,
-                            status = parsed.fgState,
-                            mode = parsed.therapyMode,
-                            respiratoryEvents = synced.respiratoryEvents,
-                            averageLeak = synced.averageLeak,
-                            livePressure = null,
-                            liveLeak = null,
-                            connected = false,
+                            name = machine.name,
                             readAtIso = nowIso,
+                            connected = false,
+                            versionJson = synced.snapshot.versionJson,
+                            dateTimeJson = synced.snapshot.dateTimeJson,
+                            settingsJson = synced.snapshot.settingsJson,
+                            metricsJson = synced.snapshot.metricsJson,
+                            historyJson = synced.historyJson,
+                            loggedChunks = synced.loggedChunks,
+                            fromIso = machine.lastSyncedIso ?: uniffi.airsupply_uniffi.timeEpoch(),
                         ),
                     )
                 }
