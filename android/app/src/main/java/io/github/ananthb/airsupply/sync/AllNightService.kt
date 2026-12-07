@@ -28,7 +28,7 @@ import kotlinx.coroutines.launch
  *
  * Holds the Bluetooth Classic RFCOMM link open overnight,
  * streams 50 Hz/100 Hz live StartStream metrics into [liveState], and
- * throttle-publishes live pressure/leak to Home Assistant if MQTT is enabled.
+ * throttle-uploads live pressure/leak to the AirSupply add-on if enabled.
  */
 class AllNightService : Service() {
     data class LiveState(

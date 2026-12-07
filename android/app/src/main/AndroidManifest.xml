@@ -9,7 +9,7 @@
         android:name="android.permission.BLUETOOTH_SCAN"
         android:usesPermissionFlags="neverForLocation" />
 
-    <!-- Opt-in Home Assistant MQTT bridge -->
+    <!-- Opt-in direct HTTP sync to the AirSupply add-on -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 

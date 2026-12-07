@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit
  *
  * Connects to paired CPAP devices on a periodic schedule, pulls incremental
  * `GetLoggedData` + `GetHistory` + `Settings`/`MachineMetrics`, persists them
- * locally in Room, optionally publishes to Home Assistant over MQTT, and
+ * locally in Room, optionally uploads to the AirSupply add-on over HTTP, and
  * immediately disconnects so the machine's single RFCOMM slot stays free.
  */
 class SmartSyncWorker(

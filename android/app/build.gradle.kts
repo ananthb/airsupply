@@ -85,7 +85,7 @@ dependencies {
     // Smart Sync periodic background worker.
     implementation("androidx.work:work-runtime-ktx:2.10.0")
 
-    // Preferences DataStore (sync mode, opt-in HA MQTT config, pairing keys).
+    // Preferences DataStore (sync mode, opt-in add-on sync config, pairing keys).
     implementation("androidx.datastore:datastore-preferences:1.1.1")
 
     // Coroutines.
