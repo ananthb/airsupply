@@ -34,7 +34,7 @@ See [`PRIVACY.md`](PRIVACY.md) for the privacy policy.
 
 ## Building locally
 
-Requires Android SDK + NDK (`ANDROID_NDK_HOME`), `cargo-ndk`, and Gradle 8.11+:
+Requires Android SDK + NDK (`ANDROID_NDK_HOME`), `cargo-ndk`, and Gradle 9.5+:
 
 ```sh
 rustup target add aarch64-linux-android armv7-linux-androideabi
