@@ -46,17 +46,27 @@ def configured():
 
 
 class Publisher:
-    def __init__(self, version):
+    def __init__(self, version, on_command=None):
         self.version = version
         self.connected = False
         self.problem = None
+        self._on_command = on_command
         self._queue = asyncio.Queue(maxsize=QUEUE_DEPTH)
         self._task = None
+
+        # Map MQTT node slugs back to MAC addresses so incoming button commands
+        # reach the right machine.
+        self._nodes = {}
 
         # What has been announced, so a machine is described again only when
         # what it reports changes -- a new entity after a mode change, a
         # rename, a person moving machines.
         self._announced = {}
+
+    def register_machine(self, address):
+        """Remember a machine's address so MQTT button commands resolve to it."""
+        if address:
+            self._nodes[entities.node(address)] = address.upper()
 
     def start(self):
         if not configured():
@@ -79,11 +89,11 @@ class Publisher:
                     await client.publish(
                         entities.STATUS_TOPIC, entities.ONLINE, qos=1, retain=True
                     )
-                    # Anything announced before the connection dropped is
-                    # retained by the broker, so there is nothing to replay.
-                    while True:
-                        topic, payload, retain = await self._queue.get()
-                        await client.publish(topic, payload, qos=1, retain=retain)
+                    if self._on_command is not None:
+                        await client.subscribe(entities.COMMAND_WILDCARD, qos=1)
+                        await self._run_both(client)
+                    else:
+                        await self._publish_loop(client)
             except asyncio.CancelledError:
                 raise
             except Exception as err:  # noqa: BLE001 -- aiomqtt raises its own
@@ -94,6 +104,55 @@ class Publisher:
                 # reconnect; the next read is a few minutes away at most.
                 self._drain()
                 await asyncio.sleep(RETRY_SECONDS)
+
+    async def _run_both(self, client):
+        pub_task = asyncio.create_task(self._publish_loop(client))
+        sub_task = asyncio.create_task(self._listen_loop(client))
+        try:
+            done, pending = await asyncio.wait(
+                (pub_task, sub_task), return_when=asyncio.FIRST_EXCEPTION
+            )
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+            for task in done:
+                exc = task.exception()
+                if exc is not None:
+                    raise exc
+        except BaseException:
+            for task in (pub_task, sub_task):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(pub_task, sub_task, return_exceptions=True)
+            raise
+
+    async def _publish_loop(self, client):
+        while True:
+            topic, payload, retain = await self._queue.get()
+            await client.publish(topic, payload, qos=1, retain=retain)
+
+    async def _listen_loop(self, client):
+        async for message in client.messages:
+            self.dispatch_command(str(message.topic))
+
+    def dispatch_command(self, topic):
+        """Handle an incoming MQTT button command topic. Exposed for tests."""
+        parsed = entities.parse_command_topic(topic)
+        if parsed is None:
+            return False
+        node_id, action = parsed
+        address = self._nodes.get(node_id)
+        if not address:
+            log.warning("MQTT command %s for unknown machine %s.", action, node_id)
+            return False
+        if self._on_command is None:
+            return False
+        try:
+            self._on_command(address, action)
+            return True
+        except Exception as err:  # noqa: BLE001
+            log.warning("MQTT command %s for %s refused: %s", action, address, err)
+            return False
 
     def _drain(self):
         while not self._queue.empty():
@@ -110,11 +169,30 @@ class Publisher:
 
     # --- what the rest of the add-on calls ---------------------------------
 
-    def publish(self, address, machine_name, person, results, read_at, connected=None):
+    def publish(
+        self,
+        address,
+        machine_name,
+        person,
+        results,
+        read_at,
+        connected=None,
+        logged_summary=None,
+        live_sample=None,
+        streaming=None,
+    ):
         """One machine's reading, and its description if that has changed."""
+        self.register_machine(address)
         if not configured():
             return
-        state = entities.state(results, read_at, connected)
+        state = entities.state(
+            results,
+            read_at,
+            connected,
+            logged_summary=logged_summary,
+            live_sample=live_sample,
+            streaming=streaming,
+        )
         firmware = entities.firmware_of(results)
         person_name = person.name if person else None
         shape = (machine_name, person_name, firmware, tuple(sorted(state)))
@@ -125,7 +203,11 @@ class Publisher:
             ):
                 self._send(topic, payload)
             self._announced[address] = shape
-            log.info("Described %s to Home Assistant as %d entities.", address, len(state))
+            log.info(
+                "Described %s to Home Assistant as %d entities.",
+                address,
+                len(state) + len(entities.BUTTONS),
+            )
 
         self._send(entities.attributes_topic(address), entities.attributes(address, person, firmware))
         self._send(entities.state_topic(address), state)
@@ -137,6 +219,7 @@ class Publisher:
         is told an entity is gone; without it the device stays on the page
         for ever, unavailable, with nothing able to remove it.
         """
+        self._nodes.pop(entities.node(address), None)
         if not configured():
             return
         state_keys = set(self._announced.pop(address, (None, None, None, ()))[3])
