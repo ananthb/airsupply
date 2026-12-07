@@ -14,10 +14,14 @@ entity_id; see hass.py for why.
 stays with the add-on when the image is rebuilt.
 """
 
+import hashlib
+import hmac
 import json
 import logging
 import os
+import secrets
 import threading
+import time
 
 log = logging.getLogger("airsupply.store")
 
@@ -185,3 +189,86 @@ def forget(address):
             data["selected"] = next(iter(data["machines"]), None)
     _edit(change)
     log.info("Forgot %s, its pairing key and its person.", address)
+
+
+# --- paired mobile bridge clients ------------------------------------------
+
+
+def _token_hash(token):
+    return hashlib.sha256(str(token).encode("utf-8")).hexdigest()
+
+
+def clients():
+    """Every paired mobile client. Never exposes token hashes."""
+    raw = load().get("clients") or {}
+    return [
+        {
+            "id": cid,
+            "name": c.get("name") or "Phone",
+            "created_at": c.get("created_at"),
+            "last_seen": c.get("last_seen"),
+        }
+        for cid, c in raw.items()
+        if isinstance(c, dict)
+    ]
+
+
+def has_clients():
+    return bool(load().get("clients"))
+
+
+def add_client(name="Phone"):
+    """Mint a new durable bearer token for a mobile client and store its hash."""
+    client_id = secrets.token_hex(8)
+    token = secrets.token_hex(32)
+    label = (name or "Phone").strip()[:64] or "Phone"
+    now = time.strftime("%Y-%m-%d %H:%M:%S")
+
+    def change(data):
+        bucket = data.setdefault("clients", {})
+        bucket[client_id] = {
+            "name": label,
+            "token_hash": _token_hash(token),
+            "created_at": now,
+            "last_seen": None,
+        }
+
+    _edit(change)
+    log.info("Paired mobile client %s (%s).", label, client_id)
+    return client_id, token, label
+
+
+def verify_client_token(token):
+    """Validate a mobile client bearer token. Returns client_id or None."""
+    if not token:
+        return None
+    digest = _token_hash(token)
+    matched = None
+    for cid, entry in (load().get("clients") or {}).items():
+        if isinstance(entry, dict) and hmac.compare_digest(entry.get("token_hash") or "", digest):
+            matched = cid
+            break
+    if matched is None:
+        return None
+
+    now = time.strftime("%Y-%m-%d %H:%M:%S")
+
+    def touch(data):
+        slot = (data.get("clients") or {}).get(matched)
+        if isinstance(slot, dict):
+            slot["last_seen"] = now
+
+    _edit(touch)
+    return matched
+
+
+def revoke_client(client_id):
+    """Revoke a paired mobile client's token."""
+    if not client_id:
+        raise ValueError("Client id is required.")
+
+    def change(data):
+        (data.get("clients") or {}).pop(client_id, None)
+
+    _edit(change)
+    log.info("Revoked mobile client %s.", client_id)

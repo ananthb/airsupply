@@ -17,6 +17,61 @@ import java.net.URL
  * dashboard rendering, so the Android app needs no MQTT credentials or client.
  */
 object AddonBridge {
+    data class PairClientResult(
+        val clientId: String,
+        val token: String,
+        val name: String,
+    )
+
+    fun buildPairRequestJson(code: String, deviceName: String): JSONObject =
+        JSONObject()
+            .put("code", code.trim())
+            .put("name", deviceName.trim().ifBlank { "Android Phone" })
+
+    /**
+     * Exchange a one-time pairing code displayed by the AirSupply add-on
+     * (`POST <baseUrl>/api/pair-client`) for a durable per-phone bearer token.
+     */
+    suspend fun pairClient(
+        baseUrl: String,
+        code: String,
+        deviceName: String,
+    ): PairClientResult = withContext(Dispatchers.IO) {
+        val cleanBase = baseUrl.trim().trimEnd('/')
+        if (cleanBase.isBlank()) throw IOException("Add-on URL is required")
+        if (code.isBlank()) throw IOException("Pairing code is required")
+
+        val endpoint = "$cleanBase/api/pair-client"
+        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 10_000
+            readTimeout = 15_000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        }
+        try {
+            val bytes = buildPairRequestJson(code, deviceName).toString().toByteArray(Charsets.UTF_8)
+            conn.outputStream.use { it.write(bytes) }
+            val status = conn.responseCode
+            val text = runCatching {
+                val stream = if (status in 200..299) conn.inputStream else conn.errorStream
+                stream?.bufferedReader()?.readText()
+            }.getOrNull().orEmpty()
+            if (status !in 200..299) {
+                val errMsg = runCatching { JSONObject(text).optString("error") }.getOrNull()
+                throw IOException(errMsg?.takeIf { it.isNotBlank() } ?: "Pairing failed (HTTP $status)")
+            }
+            val obj = JSONObject(text)
+            PairClientResult(
+                clientId = obj.getString("client_id"),
+                token = obj.getString("token"),
+                name = obj.optString("name", deviceName),
+            )
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     data class UploadPayload(
         val address: String,
         val name: String,

@@ -293,9 +293,28 @@ def _page_url(tab=None, adding=False):
     return f"ui/page{_qs(tab=tab, adding=adding)}"
 
 
-def render_shell(page, history=None, logged_data=None, stream=None, version="dev", tab=None, adding=False):
+def render_shell(
+    page,
+    history=None,
+    logged_data=None,
+    stream=None,
+    clients=None,
+    pair_code=None,
+    version="dev",
+    tab=None,
+    adding=False,
+):
     """Full HTML document shell loading vendored htmx 4.0.2."""
-    body = render_body(page, history=history, logged_data=logged_data, stream=stream, tab=tab, adding=adding)
+    body = render_body(
+        page,
+        history=history,
+        logged_data=logged_data,
+        stream=stream,
+        clients=clients,
+        pair_code=pair_code,
+        tab=tab,
+        adding=adding,
+    )
     v = _e(version or "dev")
     return (
         "<!doctype html>\n"
@@ -315,9 +334,18 @@ def render_shell(page, history=None, logged_data=None, stream=None, version="dev
     )
 
 
-def render_body(page, history=None, logged_data=None, stream=None, tab=None, adding=False):
+def render_body(
+    page,
+    history=None,
+    logged_data=None,
+    stream=None,
+    clients=None,
+    pair_code=None,
+    tab=None,
+    adding=False,
+):
     """Inner content of `#page`, morphed in place by htmx 4 (`innerMorph`)."""
-    fast = bool(page.get("busy") or page.get("scanning") or page.get("question"))
+    fast = bool(page.get("busy") or page.get("scanning") or page.get("question") or pair_code)
     interval = "every 1s" if fast else "every 4s"
     poll_url = _e(_page_url(tab=tab, adding=adding))
 
@@ -343,6 +371,7 @@ def render_body(page, history=None, logged_data=None, stream=None, tab=None, add
                 tab=tab,
             )
         )
+    parts.append(_render_phone_bridge(clients or [], pair_code, tab=tab))
     parts.append(_render_log(page.get("log") or []))
     parts.append(_render_footer(page.get("version") or "dev"))
     return "".join(parts)
@@ -759,6 +788,54 @@ def _render_device_panel(page):
     )
 
     return _render_rows(rows) + assign_html + forget_html
+
+
+def _render_phone_bridge(clients, pair_code, tab=None):
+    code_html = ""
+    if pair_code:
+        code = pair_code["code"]
+        rem = pair_code["expires_in"]
+        code_html = (
+            '<div style="margin:10px 0">'
+            f'<div class="code">{_e(code)}</div>'
+            f'<p class="note">Enter this code in the AirSupply mobile app within {_e(rem)}s.</p>'
+            "</div>"
+        )
+
+    client_rows = ""
+    if clients:
+        trs = []
+        for c in clients:
+            seen = c.get("last_seen") or "never uploaded"
+            trs.append(
+                "<tr>"
+                f'<td><div class="name">{_e(c["name"])}</div>'
+                f'<div class="sub">Last upload: {_e(seen)}</div></td>'
+                '<td class="act">'
+                f'<button type="button" class="danger" '
+                f'hx-post="{_e(_action_url("revoke_client", tab=tab))}" '
+                f'hx-vals=\'{{"client_id":"{_e(c["id"])}"}}\' '
+                'hx-confirm="Revoke this phone\'s upload token?" '
+                'hx-target="#page" hx-swap="innerMorph">Revoke</button>'
+                "</td></tr>"
+            )
+        client_rows = f'<table class="found">{"".join(trs)}</table>'
+
+    count_label = f" ({len(clients)} paired)" if clients else ""
+    return (
+        '<details id="phone-bridge">'
+        f"<summary>Phone bridge{_e(count_label)}</summary>"
+        '<section class="card" style="margin-top:10px">'
+        '<p class="note">Pair the AirSupply mobile app to upload therapy data directly to this add-on over your network.</p>'
+        f"{code_html}"
+        '<div class="row-btns">'
+        f'<button type="button" class="go" '
+        f'hx-post="{_e(_action_url("pair_code", tab=tab))}" '
+        'hx-target="#page" hx-swap="innerMorph">Generate pairing code</button>'
+        "</div>"
+        f"{client_rows}"
+        "</section></details>"
+    )
 
 
 def _render_log(lines):

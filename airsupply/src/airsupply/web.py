@@ -14,7 +14,7 @@ import pathlib
 
 from aiohttp import web
 
-from . import api, views
+from . import api, store, views
 from .controller import Busy
 
 log = logging.getLogger("airsupply.web")
@@ -56,6 +56,8 @@ ACTIONS = {
         body.get("report_interval_ms"),
     ),
     "stop_stream": lambda ctl, body: ctl.stop_stream(body.get("address")),
+    "pair_code": lambda ctl, body: ctl.start_client_pairing(),
+    "revoke_client": lambda ctl, body: ctl.revoke_client(body.get("client_id")),
     "forget": lambda ctl, body: ctl.forget(),
 }
 
@@ -82,13 +84,20 @@ async def _view_context(ctl):
     raw = await ctl.state()
     page = api.page(raw)
     addr = (page.get("machine") or {}).get("address") or ""
-    return page, ctl.history.get(addr), ctl.logged_data.get(addr), ctl.streams.get(addr)
+    return (
+        page,
+        ctl.history.get(addr),
+        ctl.logged_data.get(addr),
+        ctl.streams.get(addr),
+        store.clients(),
+        ctl.active_pair_code(),
+    )
 
 
 async def index(request):
     """Full HTML shell with vendored htmx 4.0.2."""
     ctl = request.app["ctl"]
-    page, hist, logged, strm = await _view_context(ctl)
+    page, hist, logged, strm, clients, pair_code = await _view_context(ctl)
     tab = request.query.get("tab") or None
     adding = request.query.get("adding") == "1"
     html = views.render_shell(
@@ -96,6 +105,8 @@ async def index(request):
         history=hist,
         logged_data=logged,
         stream=strm,
+        clients=clients,
+        pair_code=pair_code,
         version=ctl.version or "dev",
         tab=tab,
         adding=adding,
@@ -106,7 +117,7 @@ async def index(request):
 async def ui_page(request, status=200):
     """HTML fragment for `#page` morphed by htmx 4 (`innerMorph`)."""
     ctl = request.app["ctl"]
-    page, hist, logged, strm = await _view_context(ctl)
+    page, hist, logged, strm, clients, pair_code = await _view_context(ctl)
     tab = request.query.get("tab") or None
     adding = request.query.get("adding") == "1"
     html = views.render_body(
@@ -114,6 +125,8 @@ async def ui_page(request, status=200):
         history=hist,
         logged_data=logged,
         stream=strm,
+        clients=clients,
+        pair_code=pair_code,
         tab=tab,
         adding=adding,
     )
@@ -198,14 +211,32 @@ async def stream(request):
     return response
 
 
+async def pair_client_start(request):
+    """Generate a short-lived one-time pairing code for a phone client."""
+    result = request.app["ctl"].start_client_pairing()
+    return web.json_response(result, status=200, headers=NO_STORE)
+
+
+async def pair_client(request):
+    """Exchange a one-time pairing code for a durable per-phone bearer token."""
+    body = await _read_body(request)
+    try:
+        result = request.app["ctl"].complete_client_pairing(
+            body.get("code"), body.get("name") or "Phone"
+        )
+    except PermissionError as err:
+        return web.json_response({"error": str(err)}, status=401, headers=NO_STORE)
+    except ValueError as err:
+        return web.json_response({"error": str(err)}, status=400, headers=NO_STORE)
+    return web.json_response(result, status=200, headers=NO_STORE)
+
+
 async def upload(request):
     """Receive readings, history, logged data, or live samples from the mobile app."""
-    expected = os.environ.get("AIRSUPPLY_UPLOAD_TOKEN") or ""
-    if expected:
-        auth = request.headers.get("Authorization", "")
-        token = auth[7:].strip() if auth.startswith("Bearer ") else ""
-        if not hmac.compare_digest(token, expected):
-            return web.json_response({"error": "unauthorized"}, status=401, headers=NO_STORE)
+    auth = request.headers.get("Authorization", "")
+    token = auth[7:].strip() if auth.startswith("Bearer ") else ""
+    if not request.app["ctl"].verify_upload_token(token):
+        return web.json_response({"error": "unauthorized"}, status=401, headers=NO_STORE)
 
     body = await _read_body(request)
     try:
@@ -249,6 +280,8 @@ def make_app(controller):
         web.get("/api/state", state),
         web.get("/api/history", history),
         web.get("/api/stream", stream),
+        web.post("/api/pair-client/start", pair_client_start),
+        web.post("/api/pair-client", pair_client),
         web.post("/api/upload", upload),
         web.post("/api/{action}", act),
         web.static("/assets", ASSETS),

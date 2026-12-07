@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.Context
+import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -208,6 +209,28 @@ fun AirSupplyApp() {
                             statusBanner = if (cfg.enabled) "AirSupply add-on sync enabled." else "AirSupply add-on sync disabled."
                         }
                     },
+                    onPairAddon = { url, code ->
+                        scope.launch {
+                            busy = true
+                            statusBanner = "Pairing with add-on..."
+                            runCatching {
+                                val res = AddonBridge.pairClient(url, code, Build.MODEL ?: "Android Phone")
+                                settingsStore.updateAddonSync(
+                                    AddonSyncConfig(
+                                        enabled = true,
+                                        baseUrl = url,
+                                        bearerToken = res.token,
+                                        clientId = res.clientId,
+                                    ),
+                                )
+                            }.onSuccess {
+                                statusBanner = "Paired with AirSupply add-on."
+                            }.onFailure { err ->
+                                statusBanner = "Add-on pairing failed: ${err.message}"
+                            }
+                            busy = false
+                        }
+                    },
                 )
             }
         }
@@ -377,10 +400,12 @@ private fun SettingsTab(
     onSyncModeChange: (SyncMode) -> Unit,
     onInclude25HzChange: (Boolean) -> Unit,
     onSaveAddonConfig: (AddonSyncConfig) -> Unit,
+    onPairAddon: (String, String) -> Unit,
 ) {
     var addonEnabled by remember(settings.addonSync.enabled) { mutableStateOf(settings.addonSync.enabled) }
     var baseUrl by remember(settings.addonSync.baseUrl) { mutableStateOf(settings.addonSync.baseUrl) }
-    var bearerToken by remember(settings.addonSync.bearerToken) { mutableStateOf(settings.addonSync.bearerToken) }
+    var pairCode by remember { mutableStateOf("") }
+    val isPaired = settings.addonSync.bearerToken.isNotBlank() && settings.addonSync.baseUrl.isNotBlank()
 
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -444,7 +469,30 @@ private fun SettingsTab(
                         }
                         Switch(checked = addonEnabled, onCheckedChange = { addonEnabled = it })
                     }
-                    if (addonEnabled) {
+                    if (isPaired) {
+                        Text(
+                            "Paired with ${settings.addonSync.baseUrl}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    onSaveAddonConfig(settings.addonSync.copy(enabled = addonEnabled))
+                                },
+                            ) {
+                                Text("Save")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    addonEnabled = false
+                                    onSaveAddonConfig(AddonSyncConfig())
+                                },
+                            ) {
+                                Text("Unpair add-on")
+                            }
+                        }
+                    } else if (addonEnabled) {
                         OutlinedTextField(
                             value = baseUrl,
                             onValueChange = { baseUrl = it },
@@ -453,25 +501,28 @@ private fun SettingsTab(
                             modifier = Modifier.fillMaxWidth(),
                         )
                         OutlinedTextField(
-                            value = bearerToken,
-                            onValueChange = { bearerToken = it },
-                            label = { Text("Upload token (optional)") },
+                            value = pairCode,
+                            onValueChange = { pairCode = it },
+                            label = { Text("One-time pairing code (from add-on Phone bridge)") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
-                    }
-                    Button(
-                        onClick = {
-                            onSaveAddonConfig(
-                                AddonSyncConfig(
-                                    enabled = addonEnabled,
-                                    baseUrl = baseUrl,
-                                    bearerToken = bearerToken,
-                                ),
-                            )
-                        },
-                    ) {
-                        Text("Save add-on settings")
+                        Button(
+                            onClick = {
+                                val code = pairCode
+                                pairCode = ""
+                                onPairAddon(baseUrl, code)
+                            },
+                            enabled = baseUrl.isNotBlank() && pairCode.isNotBlank(),
+                        ) {
+                            Text("Pair with add-on")
+                        }
+                    } else {
+                        Button(
+                            onClick = { onSaveAddonConfig(settings.addonSync.copy(enabled = false)) },
+                        ) {
+                            Text("Save")
+                        }
                     }
                 }
             }

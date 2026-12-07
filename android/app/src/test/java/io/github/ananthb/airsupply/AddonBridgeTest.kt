@@ -14,6 +14,13 @@ class AddonBridgeTest {
     }
 
     @Test
+    fun buildsPairRequestJson() {
+        val req = AddonBridge.buildPairRequestJson("ABCD-1234", "Pixel 9")
+        assertEquals("ABCD-1234", req.getString("code"))
+        assertEquals("Pixel 9", req.getString("name"))
+    }
+
+    @Test
     fun buildsUploadJsonMatchingAddonEndpoint() {
         val payload = AddonBridge.UploadPayload(
             address = "28:68:47:18:C2:78",
