@@ -1,0 +1,43 @@
+[package]
+name = "airsupply"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+description = "Pure-Rust protocol library for ResMed AirMini CPAP devices over Bluetooth Classic RFCOMM/SPP"
+readme = "README.md"
+keywords = ["resmed", "airmini", "cpap", "bluetooth", "protocol"]
+categories = ["embedded", "hardware-support", "network-programming"]
+include = [
+    "src/**/*",
+    "tests/**/*",
+    "Cargo.toml",
+    "LICENSE",
+    "NOTICE",
+    "README.md",
+]
+
+[features]
+default = ["std"]
+std = []
+tokio = ["std", "dep:tokio"]
+
+[dependencies]
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
+hex = "0.4"
+hmac = "0.12"
+num-bigint = "0.4"
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+zeroize = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["io-util"], optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt", "io-util"] }
