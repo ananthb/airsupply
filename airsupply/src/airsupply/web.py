@@ -1,12 +1,8 @@
-"""HTTP: the page, its assets, and the actions behind it.
+"""HTTP: the htmx 4 page, JSON API, SSE stream, and actions behind them.
 
 Served through Home Assistant's ingress, which proxies a per-session path down
 to `/` here. Everything the page asks for is a relative path for that reason;
 an absolute `/api/state` would escape the ingress prefix and 404.
-
-An action answers with the same state a poll returns, so the page shows the
-outcome at once instead of waiting for the next one. A refused action answers
-with it too, carrying the reason and a 4xx status.
 """
 
 import asyncio
@@ -16,26 +12,35 @@ import pathlib
 
 from aiohttp import web
 
-from . import api
+from . import api, views
 from .controller import Busy
 
 log = logging.getLogger("airsupply.web")
 
 STATIC = pathlib.Path(__file__).with_name("static")
-INDEX = STATIC / "index.html"
 ASSETS = STATIC / "assets"
 NO_STORE = {"Cache-Control": "no-store"}
 SSE_KEEPALIVE_SECONDS = 15
 
-# Everything the page can ask the machine to do. The page sends JSON and the
-# rest of the body is that action's arguments.
+
+def _as_bool(value, default=True):
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() not in ("0", "false", "no", "")
+
+
+# Everything the page or API can ask the machine to do.
 ACTIONS = {
     "scan": lambda ctl, body: ctl.scan(),
     "select": lambda ctl, body: ctl.select(body.get("address")),
     "bond": lambda ctl, body: ctl.bond(),
     "connect": lambda ctl, body: ctl.connect(body.get("address")),
     "disconnect": lambda ctl, body: ctl.disconnect(body.get("address")),
-    "answer": lambda ctl, body: ctl.answer(body.get("value"), bool(body.get("accept", True))),
+    "answer": lambda ctl, body: ctl.answer(
+        body.get("value"), _as_bool(body.get("accept"), default=True)
+    ),
     "assign": lambda ctl, body: ctl.assign(body.get("address"), body.get("person_id")),
     "pair": lambda ctl, body: ctl.pair(body.get("pin")),
     "read": lambda ctl, body: ctl.read(body.get("address")),
@@ -53,15 +58,83 @@ ACTIONS = {
 }
 
 
+async def _read_body(request):
+    """Parse either JSON or htmx form-encoded POST bodies into a dict."""
+    if not request.can_read_body:
+        return {}
+    ctype = (request.content_type or "").lower()
+    if "json" in ctype:
+        try:
+            body = await request.json()
+            return body if isinstance(body, dict) else {}
+        except ValueError:
+            return {}
+    try:
+        form = await request.post()
+        return dict(form)
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+async def _view_context(ctl):
+    raw = await ctl.state()
+    page = api.page(raw)
+    addr = (page.get("machine") or {}).get("address") or ""
+    return page, ctl.history.get(addr), ctl.logged_data.get(addr), ctl.streams.get(addr)
+
+
 async def index(request):
-    """The page, with the add-on's version stamped into the script it loads."""
-    body = INDEX.read_text(encoding="utf-8")
-    version = request.app["ctl"].version or "dev"
-    return web.Response(
-        text=body.replace("__AIRSUPPLY_VERSION__", version),
-        content_type="text/html",
-        headers=NO_STORE,
+    """Full HTML shell with vendored htmx 4.0.2."""
+    ctl = request.app["ctl"]
+    page, hist, logged, strm = await _view_context(ctl)
+    tab = request.query.get("tab") or None
+    adding = request.query.get("adding") == "1"
+    html = views.render_shell(
+        page,
+        history=hist,
+        logged_data=logged,
+        stream=strm,
+        version=ctl.version or "dev",
+        tab=tab,
+        adding=adding,
     )
+    return web.Response(text=html, content_type="text/html", headers=NO_STORE)
+
+
+async def ui_page(request, status=200):
+    """HTML fragment for `#page` morphed by htmx 4 (`innerMorph`)."""
+    ctl = request.app["ctl"]
+    page, hist, logged, strm = await _view_context(ctl)
+    tab = request.query.get("tab") or None
+    adding = request.query.get("adding") == "1"
+    html = views.render_body(
+        page,
+        history=hist,
+        logged_data=logged,
+        stream=strm,
+        tab=tab,
+        adding=adding,
+    )
+    return web.Response(text=html, status=status, content_type="text/html", headers=NO_STORE)
+
+
+async def ui_act(request):
+    """Execute an action from an htmx 4 form/button and return the morphed fragment."""
+    ctl = request.app["ctl"]
+    action = ACTIONS.get(request.match_info["action"])
+    if action is None:
+        raise web.HTTPNotFound()
+    body = await _read_body(request)
+    status = 200
+    try:
+        action(ctl, body)
+    except Busy as err:
+        ctl.error = str(err)
+        status = 409
+    except (ValueError, RuntimeError) as err:
+        ctl.error = str(err) or type(err).__name__
+        status = 400
+    return await ui_page(request, status=status)
 
 
 async def state(request, status=200):
@@ -128,12 +201,7 @@ async def act(request):
     action = ACTIONS.get(request.match_info["action"])
     if action is None:
         raise web.HTTPNotFound()
-    try:
-        body = await request.json() if request.can_read_body else {}
-    except ValueError:
-        body = {}
-    if not isinstance(body, dict):
-        body = {}
+    body = await _read_body(request)
     try:
         action(ctl, body)
     except Busy as err:
@@ -157,6 +225,8 @@ def make_app(controller):
     app["ctl"] = controller
     app.add_routes([
         web.get("/", index),
+        web.get("/ui/page", ui_page),
+        web.post("/ui/action/{action}", ui_act),
         web.get("/api/state", state),
         web.get("/api/history", history),
         web.get("/api/stream", stream),

@@ -25,31 +25,7 @@ RUN RUSTFLAGS="-C target-feature=-crt-static" cargo test --all-features --locked
     && install -D /src/target/release/libairsupply.so /out/usr/lib/libairsupply.so
 
 # ---------------------------------------------------------------------------
-# Stage 2: the page.
-#
-# Elm, compiled here rather than committed, so `web/src` is the only source of
-# truth and a page that does not compile fails the build instead of shipping.
-# On Debian rather than the Alpine base because the elm binary the npm package
-# fetches is linked against glibc; only its output crosses into the image, so
-# nothing of this stage ships.
-# ---------------------------------------------------------------------------
-FROM node:22-bookworm-slim AS web
-
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
-
-WORKDIR /web
-
-COPY airsupply/web/package.json airsupply/web/package-lock.json ./
-RUN npm ci --no-audit --no-fund
-COPY airsupply/web/elm.json ./
-COPY airsupply/web/index.html ./
-COPY airsupply/web/src/ ./src/
-RUN npm run build
-
-# ---------------------------------------------------------------------------
-# Stage 3: the runtime.
+# Stage 2: the runtime (Python + vendored htmx 4.0.2, no Node/Elm build).
 # ---------------------------------------------------------------------------
 FROM ${BUILD_FROM}
 
@@ -71,19 +47,16 @@ RUN pip3 install --no-cache-dir --break-system-packages -r /tmp/requirements.txt
 
 COPY airsupply/src/ /usr/src/
 COPY airsupply/tests/ /tmp/tests/
-COPY --from=web /web/dist/ /usr/src/airsupply/static/
 
 ENV PYTHONPATH="/usr/src" \
     PYTHONUNBUFFERED="1"
 
 # Fail the build, not the first start: the .so has to load, the Python side has
-# to import, the page has to have been compiled, and the unit + FFI tests must
-# pass.
+# to import, vendored htmx 4 has to be present, and all unit + FFI tests must pass.
 RUN python3 -m compileall -q /usr/src \
     && python3 -c 'import ctypes; ctypes.CDLL("/usr/lib/libairsupply.so").airsupply_strerror' \
-    && python3 -c 'import dbus_next, aiohttp, aiomqtt, airsupply.airmini, airsupply.bluez, airsupply.api, airsupply.entities, airsupply.hass, airsupply.mqtt, airsupply.web' \
-    && test -s /usr/src/airsupply/static/index.html \
-    && test -s /usr/src/airsupply/static/assets/elm.js \
+    && python3 -c 'import dbus_next, aiohttp, aiomqtt, airsupply.airmini, airsupply.bluez, airsupply.api, airsupply.entities, airsupply.hass, airsupply.mqtt, airsupply.therapy, airsupply.views, airsupply.web' \
+    && test -s /usr/src/airsupply/static/assets/htmx.min.js \
     && python3 -m unittest discover -s /tmp/tests -q \
     && rm -rf /tmp/tests
 
