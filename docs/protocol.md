@@ -36,10 +36,9 @@ this is marked verified against hardware there.
 
 - **NCP frames**, little-endian, length-based, with `0xCAFEBABE` used only to
   resynchronise after an error. Header is `vcid | length | dataCrc | headerCrc`.
-- **CRC-32** with polynomial `0xEDB88320`, init `0xFFFFFFFF`, and **no final
-  XOR** — the known-answer for `"123456789"` is `0x340BC6D9`, not the usual
-  `0xCBF43926`. Worth restating because every off-the-shelf CRC-32 gets this
-  wrong by default.
+- **CRC-32** standard IEEE 802.3 with polynomial `0xEDB88320`, init `0xFFFFFFFF`,
+  and final XOR `0xFFFFFFFF` — the known-answer for `"123456789"` is `0xCBF43926`
+  (verified against real device frames).
 - **Two virtual channels**: plaintext for the handshake (`0x0393` out, `0x0392`
   in) and secure for RPC (`0x0397` out, `0x0396` in). Sending ciphertext on the
   plaintext channel returns a parse error.
@@ -47,22 +46,18 @@ this is marked verified against hardware there.
   `masterPairKey` is stored and used for hands-free reconnection.
 - **AES-256-CBC** session carrying `[u16 len][JSON]` JSON-RPC datagrams.
 
-## Crypto backend
+## Implementation & crypto backend
 
-libairmini links no crypto of its own. The host fills a five-function vtable:
+The protocol is implemented in pure Rust in [`crates/airsupply`](../crates/airsupply)
+(MIT-licensed, with BSD-2-Clause attribution to [libairmini][lib] in `NOTICE`).
+It uses RustCrypto (`aes`, `cbc`, `sha2`, `hmac`) and `num-bigint` for RFC 5054
+1024-bit SRP-6a pairing and AES-256-CBC session encryption — no OpenSSL
+dependency on any platform.
 
-```c
-random_bytes  aes256_cbc_encrypt  aes256_cbc_decrypt  sha256  hmac_sha256
-```
-
-That is small enough that no host here needs OpenSSL, which matters most on
-mobile, where cross-compiling it is the worst part of the build:
-
-| host | backend |
-|---|---|
-| add-on | whatever the container already has; OpenSSL is fine on Linux |
-| iOS | CommonCrypto, as AirMiniKit already does |
-| Android | mbedTLS, or a vendored AES/SHA-256/HMAC — both cross-compile easily |
+The Home Assistant add-on loads [`crates/airsupply-ffi`](../crates/airsupply-ffi)
+(`libairsupply.so`) over `ctypes`. Both reads and writes (`Set`, `EnterTherapy`,
+`EnterStandby`, `EnterMaskFit`) are supported by the library; see `docs/verify.md`
+experiment 6 before writing to a machine in use.
 
 ## What is unverified
 

@@ -1,0 +1,10 @@
+.git
+.github
+target
+card
+docs
+airsupply/web/node_modules
+airsupply/web/elm-stuff
+airsupply/web/dist
+**/__pycache__
+**/*.pyc

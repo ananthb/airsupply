@@ -1,8 +1,7 @@
 name: CI
 
-# Builds the image without pushing it. The Dockerfile carries its own checks:
-# libairmini's tests run under ctest, the .so has to load against the image's
-# libcrypto, and the Python has to compile and import.
+# Runs Rust crate tests + clippy, Python add-on tests, and builds the add-on
+# image without pushing it.
 on:
   push:
     branches: [main]
@@ -17,6 +16,21 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - run: cargo test --workspace --all-features --locked
+
+      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+      - run: cargo package -p airsupply --locked --allow-dirty
+
   tests:
     runs-on: ubuntu-latest
     steps:
@@ -49,7 +63,8 @@ jobs:
 
       - uses: docker/build-push-action@v6
         with:
-          context: airsupply
+          context: .
+          file: airsupply/Dockerfile
           push: false
           build-args: |
             BUILD_FROM=ghcr.io/home-assistant/amd64-base:3.21

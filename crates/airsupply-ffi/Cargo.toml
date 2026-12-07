@@ -1,0 +1,18 @@
+[package]
+name = "airsupply-ffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+description = "C ABI shared library wrapper for the airsupply crate"
+
+[lib]
+name = "airsupply"
+crate-type = ["cdylib"]
+
+[dependencies]
+airsupply = { path = "../airsupply" }
+serde_json = "1"
