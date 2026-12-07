@@ -12,10 +12,12 @@ airmini/session.py for where that line is drawn.
 import asyncio
 import collections
 import datetime
+import hmac
 import json
 import logging
 import os
 import re
+import secrets
 import time
 
 from dbus_next import DBusError
@@ -170,6 +172,7 @@ class Controller:
         self.streams = {}
         self._logged_collectors = {}
         self._stream_listeners = collections.defaultdict(set)
+        self._client_pair_code = None
         self.people = []
         self.people_problem = None
         self.log = collections.deque(maxlen=LOG_LINES)
@@ -514,6 +517,61 @@ class Controller:
         self._publish(address, connected=connected if isinstance(connected, bool) else None)
         log.info("Ingested remote upload for %s.", address)
         return {"ok": True, "address": address}
+
+    # --- mobile client pairing (add-on <-> Android app) --------------------
+
+    def start_client_pairing(self, ttl_seconds=300):
+        """Generate a short-lived one-time pairing code for a phone app."""
+        alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        raw = "".join(secrets.choice(alphabet) for _ in range(8))
+        code = f"{raw[:4]}-{raw[4:]}"
+        self._client_pair_code = {
+            "code": code,
+            "norm": raw,
+            "expires_at": time.monotonic() + ttl_seconds,
+        }
+        log.info("Generated one-time phone pairing code (valid %ds).", ttl_seconds)
+        return {"code": code, "expires_in": ttl_seconds}
+
+    def active_pair_code(self):
+        entry = self._client_pair_code
+        if not entry:
+            return None
+        rem = int(entry["expires_at"] - time.monotonic())
+        if rem <= 0:
+            self._client_pair_code = None
+            return None
+        return {"code": entry["code"], "expires_in": rem}
+
+    def complete_client_pairing(self, code, name="Phone"):
+        """Exchange a one-time pairing code for a durable per-phone bearer token."""
+        entry = self._client_pair_code
+        if not entry or time.monotonic() >= entry["expires_at"]:
+            self._client_pair_code = None
+            raise PermissionError("Pairing code has expired. Generate a new code in the add-on.")
+        norm = re.sub(r"[^A-Za-z0-9]", "", str(code or "")).upper()
+        if not norm or not hmac.compare_digest(norm, entry["norm"]):
+            raise PermissionError("Invalid pairing code.")
+        # Single-use: consume immediately.
+        self._client_pair_code = None
+        client_id, token, label = store.add_client(name or "Phone")
+        return {"client_id": client_id, "token": token, "name": label}
+
+    def revoke_client(self, client_id):
+        store.revoke_client(client_id)
+
+    def verify_upload_token(self, token):
+        """Check whether a bearer token is authorized to POST /api/upload."""
+        env_token = os.environ.get("AIRSUPPLY_UPLOAD_TOKEN") or ""
+        if token and env_token and hmac.compare_digest(token, env_token):
+            return True
+        if token and store.verify_client_token(token):
+            return True
+        # Require a valid token whenever at least one phone is paired or an
+        # explicit AIRSUPPLY_UPLOAD_TOKEN is configured.
+        if env_token or store.has_clients():
+            return False
+        return True
 
     def _republish(self, address):
 

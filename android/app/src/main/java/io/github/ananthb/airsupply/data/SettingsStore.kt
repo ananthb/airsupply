@@ -36,6 +36,7 @@ data class AddonSyncConfig(
     val enabled: Boolean = false,
     val baseUrl: String = "",
     val bearerToken: String = "",
+    val clientId: String = "",
 )
 
 data class AppSettings(
@@ -53,6 +54,7 @@ class SettingsStore(private val context: Context) {
         val ADDON_ENABLED = booleanPreferencesKey("addon_enabled")
         val ADDON_URL = stringPreferencesKey("addon_url")
         val ADDON_TOKEN = stringPreferencesKey("addon_token")
+        val ADDON_CLIENT_ID = stringPreferencesKey("addon_client_id")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -67,6 +69,7 @@ class SettingsStore(private val context: Context) {
                 enabled = prefs[Keys.ADDON_ENABLED] ?: false,
                 baseUrl = prefs[Keys.ADDON_URL] ?: "",
                 bearerToken = prefs[Keys.ADDON_TOKEN] ?: "",
+                clientId = prefs[Keys.ADDON_CLIENT_ID] ?: "",
             ),
         )
     }
@@ -86,6 +89,7 @@ class SettingsStore(private val context: Context) {
             it[Keys.ADDON_ENABLED] = config.enabled
             it[Keys.ADDON_URL] = config.baseUrl.trim().trimEnd('/')
             it[Keys.ADDON_TOKEN] = config.bearerToken.trim()
+            it[Keys.ADDON_CLIENT_ID] = config.clientId.trim()
         }
     }
 }
