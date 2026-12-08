@@ -27,7 +27,7 @@ tokio = ["std", "dep:tokio"]
 
 [dependencies]
 aes = "0.8"
-cbc = { version = "0.1", features = ["alloc"] }
+cbc = { version = "0.2", features = ["alloc"] }
 hex = "0.4"
 hmac = "0.12"
 num-bigint = "0.4"
