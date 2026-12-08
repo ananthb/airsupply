@@ -92,7 +92,7 @@ dependencies {
     implementation("androidx.datastore:datastore-preferences:1.3.0")
 
     // Coroutines.
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
     // JNA runtime required by UniFFI Kotlin bindings.
     implementation("net.java.dev.jna:jna:5.15.0@aar")
