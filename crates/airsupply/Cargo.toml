@@ -29,7 +29,7 @@ tokio = ["std", "dep:tokio"]
 aes = "0.8"
 cbc = { version = "0.1", features = ["alloc"] }
 hex = "0.4"
-hmac = "0.12"
+hmac = "0.13"
 num-bigint = "0.4"
 rand = "0.8"
 serde = { version = "1", features = ["derive"] }
