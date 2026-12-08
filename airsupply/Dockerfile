@@ -7,7 +7,7 @@
 # Built on the Home Assistant base image rather than plain Alpine so that the
 # add-on wrapper inherits s6-overlay and bashio from here, and so that the
 # musl libairsupply.so built below matches the Python that loads it.
-ARG BUILD_FROM=ghcr.io/home-assistant/amd64-base:3.21
+ARG BUILD_FROM=ghcr.io/home-assistant/amd64-base:3.24
 
 # ---------------------------------------------------------------------------
 # Stage 1: build libairsupply.so (pure-Rust protocol library + C ABI cdylib).
