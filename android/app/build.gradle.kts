@@ -86,7 +86,7 @@ dependencies {
     ksp("androidx.room:room-compiler:$roomVersion")
 
     // Smart Sync periodic background worker.
-    implementation("androidx.work:work-runtime-ktx:2.10.0")
+    implementation("androidx.work:work-runtime-ktx:2.12.0")
 
     // Preferences DataStore (sync mode, opt-in add-on sync config, pairing keys).
     implementation("androidx.datastore:datastore-preferences:1.3.0")
