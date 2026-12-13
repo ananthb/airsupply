@@ -1,7 +1,7 @@
 //! Cryptographic primitives and key wrappers.
 
-use aes::cipher::{block_padding::NoPadding, BlockDecryptMut, BlockEncryptMut, KeyIvInit};
-use hmac::{Hmac, Mac};
+use aes::cipher::{block_padding::NoPadding, BlockModeDecrypt, BlockModeEncrypt, KeyIvInit};
+use hmac::{Hmac, KeyInit, Mac};
 use rand::RngCore;
 use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, ZeroizeOnDrop};
@@ -144,7 +144,7 @@ impl CryptoBackend for RustCrypto {
         let mut buf = plaintext.to_vec();
         let len = buf.len();
         Aes256CbcEnc::new(key.into(), iv.into())
-            .encrypt_padded_mut::<NoPadding>(&mut buf, len)
+            .encrypt_padded::<NoPadding>(&mut buf, len)
             .map_err(|e| Error::Crypto(format!("AES-256-CBC encrypt failed: {e}")))?;
         Ok(buf)
     }
@@ -163,7 +163,7 @@ impl CryptoBackend for RustCrypto {
         }
         let mut buf = ciphertext.to_vec();
         Aes256CbcDec::new(key.into(), iv.into())
-            .decrypt_padded_mut::<NoPadding>(&mut buf)
+            .decrypt_padded::<NoPadding>(&mut buf)
             .map_err(|e| Error::Crypto(format!("AES-256-CBC decrypt failed: {e}")))?;
         Ok(buf)
     }

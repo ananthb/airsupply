@@ -6,6 +6,12 @@
       "matchFileNames": [".github/workflows/ci.yml"],
       "matchPackageNames": ["python"],
       "allowedVersions": "<3.13"
+    },
+    {
+      "description": "Group RustCrypto crates so cipher/digest trait bumps stay in sync",
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["aes", "cbc", "hmac", "sha2"],
+      "groupName": "rustcrypto"
     }
   ]
 }
