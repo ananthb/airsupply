@@ -216,7 +216,7 @@ jobs:
           KEYSTORE_B64: ${{ secrets.AIRSUPPLY_KEYSTORE_B64 }}
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
-            printf '%s' "$KEYSTORE_B64" | base64 -d > /tmp/airsupply-release.jks
+            printf '%s' "$KEYSTORE_B64" | tr -d ' \t\r\n' | base64 -d > /tmp/airsupply-release.jks
             echo "signed=true" >> "$GITHUB_OUTPUT"
           else
             echo "signed=false" >> "$GITHUB_OUTPUT"
