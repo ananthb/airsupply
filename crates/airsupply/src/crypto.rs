@@ -2,7 +2,7 @@
 
 use aes::cipher::{block_padding::NoPadding, BlockModeDecrypt, BlockModeEncrypt, KeyIvInit};
 use hmac::{Hmac, KeyInit, Mac};
-use rand::RngCore;
+use rand::TryRng;
 use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
@@ -105,13 +105,13 @@ pub trait CryptoBackend {
 }
 
 /// Pure-Rust cryptographic backend using RustCrypto (`aes`, `cbc`, `sha2`, `hmac`)
-/// and OS randomness (`rand::rngs::OsRng`).
+/// and OS randomness (`rand::rngs::SysRng`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct RustCrypto;
 
 impl CryptoBackend for RustCrypto {
     fn random_bytes(&mut self, out: &mut [u8]) -> Result<()> {
-        rand::rngs::OsRng
+        rand::rngs::SysRng
             .try_fill_bytes(out)
             .map_err(|e| Error::Crypto(format!("OS RNG failed: {e}")))
     }
