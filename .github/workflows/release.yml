@@ -248,7 +248,7 @@ jobs:
           (cd release-assets && sha256sum airsupply-* > SHA256SUMS.txt)
 
       - name: Attest Android build provenance with Sigstore
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             release-assets/*.apk
