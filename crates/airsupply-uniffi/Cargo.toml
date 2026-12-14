@@ -21,4 +21,4 @@ path = "src/bin/uniffi-bindgen.rs"
 airsupply = { path = "../airsupply" }
 serde_json = "1"
 thiserror = "2"
-uniffi = { version = "0.28", features = ["cli"] }
+uniffi = { version = "0.33", features = ["cli"] }
