@@ -120,7 +120,7 @@ jobs:
 
       - run: node card/owner.test.mjs
 
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: card/airsupply-card.js
           generate_release_notes: true
@@ -255,7 +255,7 @@ jobs:
             release-assets/*.aab
 
       - name: Attach Android artifacts to GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             release-assets/*.apk
